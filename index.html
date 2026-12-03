@@ -266,9 +266,11 @@ input, select, textarea { font-size: 16px !important; }
 .appel-row.abs { border-color: var(--warn); background: var(--done); }
 .appel-row.nv-row.on { border-color: var(--nage); }
 .appel-nom { flex: 1; min-width: 0; border: 0; background: none; text-align: left; min-height: 56px; display: flex; flex-direction: column; justify-content: center; padding: 4px 8px; }
-.appel-nom b { font-family: var(--font-display); font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appel-nom > b { font-family: var(--font-display); font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .appel-nom span { font-size: 13px; color: var(--muted); }
-.appel-row.abs .appel-nom b { text-decoration: line-through; color: var(--muted); }
+.appel-nom span b { font-weight: 700; color: var(--ink); }
+.appel-nom span b.nv-sansvit { color: var(--warn); }
+.appel-row.abs .appel-nom > b { text-decoration: line-through; color: var(--muted); }
 .appel-row.abs .appel-nom span { color: var(--warn); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .appel-nages { display: flex; gap: 4px; }
 .appel-nages button { flex: 1; min-width: 40px; min-height: 52px; border: 2px solid var(--line); border-radius: 8px; background: var(--surface); font-family: var(--font-display); font-weight: 700; font-size: 20px; }
@@ -314,7 +316,7 @@ td.nf { color: var(--muted); font-style: italic; }
 <div id="layer"></div>
 
 <script>
-const APP_VERSION = 'v36';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
+const APP_VERSION = 'v37';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
 const KEY = 'chrono-maquette-v1';            // v10 : une seule série en cours. Reprise au premier lancement de la v11, puis vidée.
 const KEY_LIVE = 'chrono-live-v2';           // toutes les séries ouvertes (prêtes ou en cours)
 const KEY_HIST = 'chrono-maquette-historique-v1';
@@ -836,12 +838,14 @@ const KEY_APPEL = 'chrono-appel';
 function jourCle(t = Date.now()) { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function appel() {
   let a = null; try { a = JSON.parse(getLS(KEY_APPEL)); } catch (e) {}
-  return a && a.jour === jourCle() ? a : { jour: jourCle(), absents: [], nages: {} };
+  const x = a && a.jour === jourCle() ? a : { jour: jourCle(), absents: [], nages: {} };
+  if (!x.groupes) x.groupes = []; // v37 : groupes appelés en entier (séance sans série prête, séries créées au bassin)
+  return x;
 }
 function ecrireAppel(a) { a.jour = jourCle(); setLS(KEY_APPEL, JSON.stringify(a)); }
 // Série « spé » : chaque nageur y nage sa spécialité (nages différentes d'un nageur à l'autre dans le Sheet).
 // La spé du jour ne touche que ces séries : une série tout en crawl reste en crawl.
-function estSpe(s) { return new Set(Object.values((s.prevu && s.prevu.nages) || s.cfg.nages || {}).filter(Boolean)).size > 1; }
+function estSpe(s) { if (s.cfg && s.cfg.spe) return true; return new Set(Object.values((s.prevu && s.prevu.nages) || s.cfg.nages || {}).filter(Boolean)).size > 1; }
 // Ce que prévoyait le Sheet (places, nages, cibles) : pour remettre un nageur noté absent par erreur, ou revenir à sa nage.
 function noterPrevu(s) {
   const places = {};
@@ -881,7 +885,8 @@ function appliquerAppel(s) {
     if (estSpe(s)) Object.keys(s.prevu.places).forEach(id => {
       const veut = a.nages[id] || '', avait = fait.nages[id] || '';
       if (veut === avait) return;
-      const n = veut || s.prevu.nages[id] || '';
+      let n = veut || s.prevu.nages[id] || '';
+      if (s.cfg.papPC && n === 'Pap') n = '50 P / 50 C'; // v37 : dans cette série, un papillonneur nage 50 P / 50 C
       s.cfg.nages = Object.assign(s.cfg.nages || {}, { [id]: n });
       if (s.nagesRep) delete s.nagesRep[id];
       // La cible venait de sa nage prévue : dans une autre nage, pas de cible plutôt qu'une fausse.
@@ -921,7 +926,7 @@ async function callSheet(body) {
 }
 async function chargerSheet() {
   const d = await callSheet({ action: 'charger' });
-  PLAN = { nageurs: d.nageurs, series: d.series, loadedAt: Date.now() };
+  PLAN = { nageurs: d.nageurs, series: d.series, allures: d.allures || [], loadedAt: Date.now() };
   setLS(KEY_PLAN, JSON.stringify(PLAN));
 }
 function seriesPretes() {
@@ -1051,6 +1056,7 @@ function lettreNage(n) {
   const v = String(n || '').trim().toLowerCase();
   if (!v) return '–';
   if (v === '4n') return '4N';
+  if (v.includes('/')) return 'P/C'; // v37 : pap = « 50 P / 50 C »
   if (v === 'nl' || v[0] === 'c') return 'C';
   if (v[0] === 'd') return 'D';
   if (v[0] === 'b') return 'B';
@@ -2334,54 +2340,130 @@ function actifN(n) { return n.actif !== false && String(n.actif).toUpperCase() !
 function ouvrirNouvelle() {
   let c = {}; try { c = JSON.parse(getLS(KEY_NOUV)) || {}; } catch (e) {}
   const groupes = [...new Set(((PLAN && PLAN.nageurs) || []).filter(actifN).map(n => String(n.groupe)))].sort();
-  NV = { c: Object.assign({ distance: 100, nbRep: 8, cycle: 100, vague: 10, bassin: 25, nage: 'NL', code: '', cb: '1;4;8', lignes: 2 }, c), place: {}, seq: [] };
+  // v37 : mode de départ, repos, blocs, split du 50, repère, pap 50 P / 50 C (défauts = série de la v35, départ fixe)
+  NV = { c: Object.assign({ distance: 100, nbRep: 8, cycle: 100, vague: 10, bassin: 25, nage: 'NL', code: '', cb: '1;4;8', lignes: 2,
+    depart: 'fixe', repos: 20, blocs: 1, rblocs: 60, split: '', splitr: '', papPC: false }, c), place: {}, seq: [], sortApres: {}, trie: false };
   if (!groupes.includes(NV.c.groupe)) NV.c.groupe = groupes[0] || '';
   retourNouv = view === 'chrono' ? 'chrono' : 'setup'; view = 'nouvelle'; render();
 }
 function nvNageurs() { return ((PLAN && PLAN.nageurs) || []).filter(actifN).map(n => ({ id: String(n.id_nageur), groupe: String(n.groupe), n })).sort((a, b) => String(a.n.prenom).localeCompare(String(b.n.prenom))); }
 function nvNom(n) { return n.prenom ? `${n.prenom} ${n.nom}` : String(n.nom); }
 function nvLignes() { return [...Array(NV.c.lignes).keys()].map(l => NV.seq.filter(id => NV.place[id] === l)); }
-function nvPlacer(id, l) { if (l == null) { delete NV.place[id]; NV.seq = NV.seq.filter(x => x !== id); } else { if (NV.place[id] == null) NV.seq.push(id); NV.place[id] = l; } }
+function nvPlacer(id, l) { if (l == null) { delete NV.place[id]; delete NV.sortApres[id]; NV.seq = NV.seq.filter(x => x !== id); } else { if (NV.place[id] == null) NV.seq.push(id); NV.place[id] = l; } }
+const nvRepos = c => c.depart === 'repos';
+const nvBlocs = c => (nvRepos(c) ? Math.max(1, +c.blocs || 1) : 1);
+const nvRepere = c => (typeof c.repere === 'boolean' ? c.repere : nvRepos(c)); // coché d'office en repos individuel (AEC3 du 03/12)
+// Nage du jour d'un nageur dans la série : nage de la série, ou sa spé (changée à l'appel) ; pap → « 50 P / 50 C » si coché.
+function nvNagePrevue(n, c = NV.c) { if (c.nage !== 'spe') return c.nage; const s = speDe(n) || 'NL'; return c.papPC && s === 'Pap' ? '50 P / 50 C' : s; }
+function nvNageJour(id, n, c = NV.c) {
+  if (c.nage !== 'spe') return c.nage;
+  const v = appel().nages[id]; if (!v) return nvNagePrevue(n, c);
+  return c.papPC && v === 'Pap' ? '50 P / 50 C' : v;
+}
+const nageAllure = nage => (String(nage).includes('/') ? 'Pap' : nage);
+// v37 : vitesse d'un nageur dans une nage (s au 100) : son allure (cible d'Allures pour ce type), sinon son dernier temps chrono dans cette nage.
+function allureDe(id, type, nage) {
+  if (!type) return null;
+  const x = ((PLAN && PLAN.allures) || []).find(a => a.cle === `${id}|${type}|${nageAllure(nage)}`);
+  return x ? x : null;
+}
+function vitesseDe(id, nage, type) {
+  const a = allureDe(id, type, nage); if (a) return { s: a.c100, src: 'allure' };
+  const nn = nageAllure(nage);
+  for (const h of [...HIST].sort((p, q) => (q.endedAt || 0) - (p.endedAt || 0))) {
+    const r = h.res && h.res[id]; if (!r || !h.cfg.distance) continue;
+    for (let k = r.length - 1; k >= 0; k--) {
+      const x = r[k]; if (!x || x.st !== 'ok' || !(x.t > 0)) continue;
+      const ng = (h.nagesRep && h.nagesRep[id] && h.nagesRep[id][k]) || (h.cfg.nages && h.cfg.nages[id]) || h.cfg.nage || '';
+      if (nageAllure(ng) === nn) return { s: x.t / h.cfg.distance * 100, src: 'chrono' };
+    }
+  }
+  return null;
+}
+// Cible de la série (allure seulement : un temps chrono n'est pas une cible)
+function nvCible(id, type, nage, distance) {
+  const a = allureDe(id, type, nage); if (!a) return null;
+  return distance === 50 && a.c50 ? a.c50 : Math.round(a.c100 * distance) / 100;
+}
+// « Trier par vitesse » : les plus rapides en L1, N lignes de vitesses proches (tailles égales à 1 près), du plus rapide au plus lent dans chaque ligne.
+// Les nageurs sans vitesse vont à la fin, dans l'ordre où ils étaient. Sans aucune vitesse connue : rien ne bouge.
+function nvTrier() {
+  const tous = Object.fromEntries(nvNageurs().map(x => [x.id, x.n])), c = NV.c;
+  const v = Object.fromEntries(NV.seq.map(id => [id, vitesseDe(id, nvNageJour(id, tous[id]), c.code)]));
+  const avec = NV.seq.filter(id => v[id]).sort((a, b) => v[a].s - v[b].s), sans = NV.seq.filter(id => !v[id]);
+  if (!avec.length) return false;
+  const ordre = avec.concat(sans), L = c.lignes, base = Math.floor(ordre.length / L), plus = ordre.length % L;
+  let k = 0; NV.seq = ordre;
+  for (let l = 0; l < L; l++) { const n = base + (l < plus ? 1 : 0); for (let i = 0; i < n; i++) NV.place[ordre[k++]] = l; }
+  NV.trie = true; return true;
+}
+// Remonter d'une place dans sa ligne (part plus tôt)
+function nvMonter(id) {
+  const l = NV.place[id], meme = NV.seq.filter(x => NV.place[x] === l), i = meme.indexOf(id); if (i < 1) return;
+  const a = NV.seq.indexOf(meme[i - 1]), b = NV.seq.indexOf(id); [NV.seq[a], NV.seq[b]] = [NV.seq[b], NV.seq[a]];
+}
 function renderNouvelle() {
   const c = NV.c, a = appel(), tous = nvNageurs(), groupes = [...new Set(tous.map(x => x.groupe))].sort();
   const duGroupe = tous.filter(x => x.groupe === c.groupe), autres = tous.filter(x => x.groupe !== c.groupe && NV.place[x.id] == null), places = tous.filter(x => x.groupe !== c.groupe && NV.place[x.id] != null);
-  const prevScroll = ($('#app .scroll') || {}).scrollTop || 0;
+  const prevScroll = ($('#app .scroll') || {}).scrollTop || 0, rep = nvRepos(c), B = nvBlocs(c);
   const carte = x => {
     const ab = a.absents.includes(x.id), l = NV.place[x.id];
-    return `<div class="appel-row nv-row ${ab ? 'abs' : ''} ${l != null ? 'on' : ''}"><button class="appel-nom" data-nv="${esc(x.id)}" ${ab ? 'disabled' : ''}><b>${esc(nvNom(x.n))}</b><span>${ab ? 'absent (appel)' : l != null ? (k => `ligne ${l + 1} · part ${k}${k === 1 ? 'er' : 'e'}`)(NV.seq.filter(y => NV.place[y] === l).indexOf(x.id) + 1) : 'pas dans la série'}</span></button>`
-      + (ab ? '' : `<div class="appel-nages">${[...Array(c.lignes).keys()].map(k => `<button class="${l === k ? 'on' : ''}" data-nvid="${esc(x.id)}" data-nvl="${k}" aria-label="Ligne ${k + 1}">L${k + 1}</button>`).join('')}</div>`) + '</div>';
+    let info = ab ? 'absent (appel)' : 'pas dans la série', extra = '';
+    if (l != null) {
+      const k = NV.seq.filter(y => NV.place[y] === l).indexOf(x.id) + 1, nage = nvNageJour(x.id, x.n), vt = vitesseDe(x.id, nage, c.code);
+      info = `ligne ${l + 1} · part ${k}${k === 1 ? 'er' : 'e'}${c.nage === 'spe' ? ' · ' + esc(nage) : ''} · `
+        + (vt ? `${fmtCycle(vt.s)}/100 (${vt.src})` : `<b class="nv-sansvit" data-id="${esc(x.id)}">sans vitesse</b>`);
+      if (NV.sortApres[x.id]) info += ` · <b>s'arrête après le bloc ${NV.sortApres[x.id]}</b>`;
+      extra = (k > 1 ? `<button data-nvup="${esc(x.id)}" aria-label="Part plus tôt">▲</button>` : '')
+        + (B > 1 ? `<button class="${NV.sortApres[x.id] ? 'on' : ''}" data-nvsort="${esc(x.id)}" aria-label="S'arrête après un bloc">${NV.sortApres[x.id] ? 'B' + NV.sortApres[x.id] : 'B…'}</button>` : '');
+    }
+    return `<div class="appel-row nv-row ${ab ? 'abs' : ''} ${l != null ? 'on' : ''}"><button class="appel-nom" data-nv="${esc(x.id)}" ${ab ? 'disabled' : ''}><b>${esc(nvNom(x.n))}</b><span>${info}</span></button>`
+      + (ab ? '' : `<div class="appel-nages">${[...Array(c.lignes).keys()].map(k => `<button class="${l === k ? 'on' : ''}" data-nvid="${esc(x.id)}" data-nvl="${k}" aria-label="Ligne ${k + 1}">L${k + 1}</button>`).join('')}${extra}</div>`) + '</div>';
   };
-  const lignes = nvLignes(), nT = NV.seq.length;
+  const lignes = nvLignes(), nT = NV.seq.length, total = c.nbRep * B;
   $('#app').innerHTML = `
   <div class="view"><div class="scroll"><div class="panel" style="max-width:none">
     <div class="bar"><h1>Nouvelle série</h1><div class="spacer"></div><button class="btn" id="nv-back">Annuler</button></div>
     <div class="form">
       <div class="field"><label for="nv-groupe">Groupe</label><select id="nv-groupe">${groupes.map(g => `<option ${g === c.groupe ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+      <div class="field"><label for="nv-depart">Départ</label><select id="nv-depart"><option value="fixe" ${!rep ? 'selected' : ''}>Fixe (cycle)</option><option value="repos" ${rep ? 'selected' : ''}>Repos individuel</option></select></div>
+      ${rep ? `<div class="field"><label for="nv-repos">Repos après son arrivée</label><input id="nv-repos" type="text" inputmode="decimal" value="${fmtCycle(+c.repos || 0)}"></div>
+      <div class="field"><label for="nv-blocs">Blocs</label><select id="nv-blocs">${[1, 2, 3, 4, 5, 6].map(v => `<option ${v == B ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      ${B > 1 ? `<div class="field"><label for="nv-rblocs">Repos entre les blocs</label><input id="nv-rblocs" type="text" inputmode="decimal" value="${fmtCycle(+c.rblocs || 0)}"></div>` : ''}`
+      : `<div class="field"><label for="nv-cyc">Départ (cycle)</label><input id="nv-cyc" type="text" inputmode="decimal" value="${fmtCycle(c.cycle)}"></div>`}
+      <div class="field"><label for="nv-rep">${B > 1 ? 'Rép. par bloc' : 'Répétitions'}</label><input id="nv-rep" type="number" inputmode="numeric" min="1" max="30" value="${c.nbRep}"></div>
       <div class="field"><label for="nv-dist">Distance (m)</label><input id="nv-dist" type="number" inputmode="numeric" value="${c.distance}"></div>
-      <div class="field"><label for="nv-rep">Répétitions</label><input id="nv-rep" type="number" inputmode="numeric" min="1" max="30" value="${c.nbRep}"></div>
       <div class="field"><label for="nv-nage">Nage</label><select id="nv-nage">${[...NAGES.map(n => [n[0], n[2]]), ['spe', 'Spé (chacun la sienne)']].map(([v, t]) => `<option value="${v}" ${v === c.nage ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="field"><label for="nv-cyc">Départ (cycle)</label><input id="nv-cyc" type="text" inputmode="decimal" value="${fmtCycle(c.cycle)}"></div>
+      ${c.nage === 'spe' ? `<div class="field nv-check"><label><input id="nv-pappc" type="checkbox" ${c.papPC ? 'checked' : ''}> Pap = 50 P / 50 C</label></div>` : ''}
       <div class="field"><label for="nv-vag">Vague</label><select id="nv-vag">${[5, 10, 15, 20].map(v => `<option value="${v}" ${v == c.vague ? 'selected' : ''}>${v}"</option>`).join('')}</select></div>
       <div class="field"><label for="nv-pool">Bassin</label><select id="nv-pool">${[25, 50].map(v => `<option value="${v}" ${v == c.bassin ? 'selected' : ''}>${v} m</option>`).join('')}</select></div>
+      <div class="field"><label for="nv-split">Split du 50</label><select id="nv-split">${[['', 'Non'], ['toutes', 'Toutes les rép.'], ['choix', 'Rép. choisies']].map(([v, t]) => `<option value="${v}" ${v === c.split ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      ${c.split === 'choix' ? `<div class="field"><label for="nv-splitr">Rép. avec split</label><input id="nv-splitr" type="text" inputmode="numeric" value="${esc(c.splitr)}"></div>` : ''}
+      <div class="field nv-check"><label><input id="nv-repere" type="checkbox" ${nvRepere(c) ? 'checked' : ''}> 1re rép. = cible des suivantes</label></div>
       <div class="field"><label for="nv-cb">Rép. avec coups de bras</label><input id="nv-cb" type="text" inputmode="numeric" value="${esc(c.cb)}"></div>
       <div class="field"><label for="nv-type">Type</label><select id="nv-type">${TYPES.map(t => `<option value="${t}" ${t === c.code ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
       <div class="field"><label for="nv-lignes">Lignes d'eau</label><select id="nv-lignes">${[1, 2, 3, 4].map(v => `<option ${v == c.lignes ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     </div>
-    <p class="note">Départ : 1'40 s'écrit <b>1:40</b>. Coups de bras : par exemple <b>1;4;8</b>, vide pour ne pas compter.</p>
+    <p class="note">${rep ? `Chacun repart ${fmtCycle(+c.repos || 0)} après sa propre arrivée${B > 1 ? `, ${fmtCycle(+c.rblocs || 0)} après la dernière rép. d'un bloc` : ''} · ${B > 1 ? `${B} × (${c.nbRep} × ${c.distance}) = ${total} rép.` : `${total} × ${c.distance}`}. ` : 'Départ : 1\'40 s\'écrit <b>1:40</b>. '}Coups de bras : par exemple <b>1;4;8</b>, vide pour ne pas compter. Split du 50 : 2 taps par rép. (au 50, à l'arrivée).</p>
     <h2>Nageurs · ${nT ? `${nT} dans la série` : 'touche L1, L2… pour placer'}</h2>
-    <p class="note">L'ordre de départ dans une ligne suit l'ordre où tu les places (le 1er placé part en tête). Tu le changes ensuite au bassin, appui long sur une tuile.</p>
-    <div class="actions"><button class="btn" id="nv-tous">Tout le groupe ${esc(c.groupe)} (présents) · ${c.lignes} ligne${c.lignes > 1 ? 's' : ''}</button>${nT ? '<button class="btn" id="nv-vider">Vider</button>' : ''}</div>
+    <p class="note">L'ordre de départ dans une ligne suit l'ordre où tu les places (le 1er placé part en tête) ; ▲ le fait partir plus tôt. « Trier par vitesse » : allure du type choisi dans la nage du jour, sinon son dernier temps chrono dans cette nage.${B > 1 ? ' B… : il s\'arrête après le bloc 1, 2… (un toucher par bloc).' : ''}</p>
+    <div class="actions"><button class="btn" id="nv-tous">Tout le groupe ${esc(c.groupe)} (présents) · ${c.lignes} ligne${c.lignes > 1 ? 's' : ''}</button>${nT > 1 ? '<button class="btn go" id="nv-trier">⇅ Trier par vitesse</button>' : ''}${nT ? '<button class="btn" id="nv-vider">Vider</button>' : ''}</div>
     <div class="appel-grid">${duGroupe.map(carte).join('') || '<p class="note">Aucun nageur dans ce groupe.</p>'}${places.map(carte).join('')}</div>
     ${autres.length ? `<details class="essai"><summary>Autres groupes (${autres.length})</summary><div class="appel-grid">${autres.map(carte).join('')}</div></details>` : ''}
     ${nT ? `<p class="note">${lignes.map((ids, l) => `<b>Ligne ${l + 1}</b> : ${ids.length ? ids.map(id => esc(nvNom(tous.find(x => x.id === id).n))).join(', ') : 'vide'}`).join('<br>')}</p>` : ''}
     <div class="actions"><button class="btn go big" id="nv-ok" ${nT ? '' : 'disabled'}>Préparer la série${nT ? ` · ${nT} nageur${nT > 1 ? 's' : ''}` : ''}</button></div>
   </div></div></div>`;
   $('#app .scroll').scrollTop = prevScroll;
-  const champ = (sel, k, f) => { $(sel).onchange = () => { c[k] = f($(sel).value); if (k === 'groupe' || k === 'lignes') { if (k === 'lignes') Object.keys(NV.place).forEach(id => { if (NV.place[id] >= c.lignes) nvPlacer(id, c.lignes - 1); }); renderNouvelle(); } }; };
+  const redessine = ['groupe', 'lignes', 'depart', 'blocs', 'nage', 'split', 'papPC', 'code'];
+  const champ = (sel, k, f) => { if (!$(sel)) return; $(sel).onchange = () => { c[k] = f($(sel).value); if (redessine.includes(k)) { if (k === 'lignes') Object.keys(NV.place).forEach(id => { if (NV.place[id] >= c.lignes) nvPlacer(id, c.lignes - 1); }); if (k === 'blocs') Object.keys(NV.sortApres).forEach(id => { if (NV.sortApres[id] >= nvBlocs(c)) delete NV.sortApres[id]; }); renderNouvelle(); } }; };
   champ('#nv-groupe', 'groupe', String); champ('#nv-nage', 'nage', String); champ('#nv-type', 'code', String); champ('#nv-cb', 'cb', String);
   champ('#nv-dist', 'distance', v => parseInt(v, 10) || 100); champ('#nv-rep', 'nbRep', v => Math.max(1, Math.min(30, parseInt(v, 10) || 1)));
   champ('#nv-vag', 'vague', Number); champ('#nv-pool', 'bassin', Number); champ('#nv-lignes', 'lignes', Number);
-  $('#nv-cyc').onchange = () => { const v = parseTime($('#nv-cyc').value); if (v) c.cycle = v; else toast('Départ illisible : écris par exemple 1:40'); };
+  champ('#nv-depart', 'depart', String); champ('#nv-blocs', 'blocs', Number); champ('#nv-split', 'split', String); champ('#nv-splitr', 'splitr', String);
+  const temps = (sel, k, mini) => { if (!$(sel)) return; $(sel).onchange = () => { const v = parseTime($(sel).value); if (v != null && v >= mini) c[k] = v; else toast('Temps illisible : écris par exemple 0:20 ou 1:40'); }; };
+  temps('#nv-cyc', 'cycle', 1); temps('#nv-repos', 'repos', 0); temps('#nv-rblocs', 'rblocs', 0);
+  if ($('#nv-pappc')) $('#nv-pappc').onchange = () => { c.papPC = $('#nv-pappc').checked; renderNouvelle(); };
+  $('#nv-repere').onchange = () => { c.repere = $('#nv-repere').checked; };
   $('#nv-back').onclick = () => { NV = null; view = retourNouv === 'chrono' && LIVE.length ? 'chrono' : 'setup'; render(); };
   $('#app').querySelectorAll('[data-nv]').forEach(b => b.onclick = () => {
     // Toucher le nom : le place dans la ligne la moins remplie, ou le retire
@@ -2391,6 +2473,12 @@ function renderNouvelle() {
     renderNouvelle();
   });
   $('#app').querySelectorAll('[data-nvid]').forEach(b => b.onclick = () => { const id = b.dataset.nvid, l = +b.dataset.nvl; nvPlacer(id, NV.place[id] === l ? null : l); renderNouvelle(); });
+  $('#app').querySelectorAll('[data-nvup]').forEach(b => b.onclick = () => { nvMonter(b.dataset.nvup); renderNouvelle(); });
+  $('#app').querySelectorAll('[data-nvsort]').forEach(b => b.onclick = () => {
+    const id = b.dataset.nvsort, k = (NV.sortApres[id] || 0) + 1;
+    if (k >= B) delete NV.sortApres[id]; else NV.sortApres[id] = k;
+    renderNouvelle();
+  });
   $('#nv-tous').onclick = () => {
     const libres = duGroupe.filter(x => !a.absents.includes(x.id) && NV.place[x.id] == null);
     // Répartis à la suite : les premiers en ligne 1, puis ligne 2…, autant que possible le même nombre par ligne
@@ -2398,11 +2486,14 @@ function renderNouvelle() {
     libres.forEach(x => { const ls = nvLignes(), l = ls.findIndex(y => y.length < par); nvPlacer(x.id, l < 0 ? c.lignes - 1 : l); });
     renderNouvelle();
   };
-  if ($('#nv-vider')) $('#nv-vider').onclick = () => { NV.place = {}; NV.seq = []; renderNouvelle(); };
+  if ($('#nv-trier')) $('#nv-trier').onclick = () => {
+    if (!nvTrier()) { toast('Aucune vitesse connue pour ces nageurs : ordre inchangé'); return; }
+    const sans = NV.seq.filter(id => !vitesseDe(id, nvNageJour(id, tous.find(x => x.id === id).n), c.code)).length;
+    renderNouvelle(); toast(`Trié par vitesse · ${c.lignes} ligne${c.lignes > 1 ? 's' : ''}${sans ? ` · ${sans} sans vitesse, en fin de liste` : ''}`);
+  };
+  if ($('#nv-vider')) $('#nv-vider').onclick = () => { NV.place = {}; NV.seq = []; NV.sortApres = {}; renderNouvelle(); };
   $('#nv-ok').onclick = () => {
-    const cycle = parseTime($('#nv-cyc').value);
-    if (!cycle) { toast('Départ illisible : écris par exemple 1:40'); return; }
-    c.cycle = cycle;
+    if (!rep) { const cycle = parseTime($('#nv-cyc').value); if (!cycle) { toast('Départ illisible : écris par exemple 1:40'); return; } c.cycle = cycle; }
     const s = creerNouvelle(); if (!s) return;
     NV = null; view = 'chrono'; render(); toast(`${nomSerie(s)} prête au bassin`);
   };
@@ -2416,21 +2507,39 @@ function creerNouvelle() {
   const base = `${c.groupe || 'S'}-${jj}-`;
   while (pris(base + suf + (k > 1 ? String.fromCharCode(96 + k) : ''))) k++;
   const idSerie = base + suf + (k > 1 ? String.fromCharCode(96 + k) : '');
-  const names = {}, info = {}, nages = {}, ids = lanes.flat();
+  const rep = nvRepos(c), B = nvBlocs(c), nbRep = c.nbRep * B;
+  const names = {}, info = {}, nages = {}, prevus = {}, cibles = {}, ciblesPrevues = {}, ids = lanes.flat();
   ids.forEach(i => {
     const n = tous[i];
     info[i] = { nom: String(n.nom), prenom: String(n.prenom) };
     names[i] = n.prenom ? `${n.prenom} ${String(n.nom).charAt(0)}.` : String(n.nom);
-    nages[i] = c.nage === 'spe' ? (String(n.spe || '').split(/[;,\/]/)[0].trim() || 'NL') : c.nage;
+    nages[i] = nvNageJour(i, n); prevus[i] = nvNagePrevue(n);
+    // v37 : cible = allure du type choisi dans la nage du jour (comme une série prête du Sheet)
+    cibles[i] = nvCible(i, c.code, nages[i], c.distance); ciblesPrevues[i] = nvCible(i, c.code, prevus[i], c.distance);
+    if (!cibles[i]) delete cibles[i];
   });
-  const countReps = [...new Set(String(c.cb || '').split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= c.nbRep))].sort((a, b) => a - b);
-  const s = buildSeries({
-    distance: c.distance, nbRep: c.nbRep, cycle: c.cycle, vague: c.vague, bassin: c.bassin, countReps,
+  const countReps = [...new Set(String(c.cb || '').split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= nbRep))].sort((a, b) => a - b);
+  const cfg = {
+    distance: c.distance, nbRep, cycle: rep ? 0 : c.cycle, vague: c.vague, bassin: c.bassin, countReps,
     lanes: lanes.length, perLane: Math.max(...lanes.map(l => l.length)),
-    nage: c.nage === 'spe' ? '' : c.nage, groupe: c.groupe, idSerie, cibles: {}, nages, codes: {}, code: c.code, laneNums: lanes.map((_, l) => l + 1), creeeIci: true
-  }, lanes, names, info);
+    nage: c.nage === 'spe' ? '' : c.nage, groupe: c.groupe, idSerie, cibles, nages, codes: {}, code: c.code, laneNums: lanes.map((_, l) => l + 1), creeeIci: true
+  };
+  // v37 : réglages du repos individuel, des blocs et du split (v36), seulement s'ils servent : une série à départ fixe reste celle de la v35
+  if (c.nage === 'spe') { cfg.spe = true; if (c.papPC) cfg.papPC = true; }
+  if (rep) { cfg.depart = 'repos'; cfg.repos = +c.repos || 0; }
+  if (B > 1) cfg.blocs = { n: B, m: c.nbRep, repos: +c.rblocs || 0 };
+  if (c.split === 'toutes') cfg.split50 = 'toutes';
+  else if (c.split === 'choix') { const r = [...new Set(String(c.splitr || '').split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= nbRep))].sort((a, b) => a - b); if (r.length) cfg.split50 = r; }
+  if (nvRepere(c)) cfg.repere = 'premier';
+  const sorties = Object.fromEntries(Object.entries(NV.sortApres).filter(([id, b]) => ids.includes(id) && b >= 1 && b < B));
+  if (Object.keys(sorties).length) cfg.sortApres = sorties;
+  const s = buildSeries(cfg, lanes, names, info);
   if (LIVE.length > 1) rt(s).open = false;
-  noterPrevu(s); appliquerAppel(s); S = s; save();
+  noterPrevu(s);
+  // Ce que l'appel a déjà changé (nage du jour) est appliqué : « prévu » garde la spé de la liste Nageurs, pour y revenir.
+  const a = appel();
+  ids.forEach(i => { s.prevu.nages[i] = prevus[i]; s.prevu.cibles[i] = ciblesPrevues[i] || null; if (c.nage === 'spe' && a.nages[i]) s.appelFait.nages[i] = a.nages[i]; });
+  appliquerAppel(s); S = s; save();
   const garder = Object.assign({}, c); setLS(KEY_NOUV, JSON.stringify(garder));
   return s;
 }
@@ -2453,8 +2562,18 @@ function nageursDuJour() {
     const spe = estSpe(s);
     Object.keys(s.prevu.places).forEach(id => noter(id, s.cfg.groupe, s.prevu.nages[id], spe, (s.info[id] ? `${s.info[id].prenom} ${s.info[id].nom}` : id)));
   });
+  // v37 : tout un groupe appelé (avant de créer les séries au bord du bassin), avec sa spé de la liste Nageurs
+  const gs = appel().groupes;
+  ((PLAN && PLAN.nageurs) || []).filter(n => actifN(n) && gs.includes(String(n.groupe))).forEach(n => {
+    const id = String(n.id_nageur);
+    if (!par[id]) par[id] = { id, groupe: String(n.groupe), nom: n.prenom ? `${n.prenom} ${n.nom}` : String(n.nom), spe: speDe(n), series: 0 };
+    else if (!par[id].spe) par[id].spe = speDe(n);
+  });
   return Object.values(par);
 }
+// Spé d'un nageur (colonne `spe` de Nageurs, 1re nage citée), au nom des nages de l'app
+function nageNorm(v) { const k = String(v || '').trim().toLowerCase(); return { c: 'NL', nl: 'NL', crawl: 'NL', d: 'Dos', dos: 'Dos', b: 'Brasse', brasse: 'Brasse', p: 'Pap', pap: 'Pap', papillon: 'Pap', '4n': '4N' }[k] || String(v || '').trim(); }
+function speDe(n) { return nageNorm(String((n && n.spe) || '').split(/[;,\/]/)[0]); }
 function ouvrirAppel() { retourAppel = view === 'appel' ? retourAppel : view; view = 'appel'; render(); }
 function renderAppel() {
   const a = appel(), liste = nageursDuJour();
@@ -2473,15 +2592,18 @@ function renderAppel() {
       return `<h2>${esc(g || 'Sans groupe')} · ${nags.length - abs} présent${nags.length - abs > 1 ? 's' : ''}${abs ? ` · ${abs} absent${abs > 1 ? 's' : ''}` : ''}</h2>
       <div class="appel-grid">${nags.map(x => {
         const ab = a.absents.includes(x.id), cur = a.nages[x.id] || x.spe;
-        return `<div class="appel-row ${ab ? 'abs' : ''}"><button class="appel-nom" data-abs="${esc(x.id)}"><b>${esc(x.nom)}</b><span>${ab ? 'absent' : a.nages[x.id] ? 'présent · nage changée' : 'présent'} · ${x.series} série${x.series > 1 ? 's' : ''}</span></button>
+        return `<div class="appel-row ${ab ? 'abs' : ''}"><button class="appel-nom" data-abs="${esc(x.id)}"><b>${esc(x.nom)}</b><span>${ab ? 'absent' : a.nages[x.id] ? 'présent · nage changée' : 'présent'} · ${x.series ? `${x.series} série${x.series > 1 ? 's' : ''}` : 'groupe appelé'}</span></button>
           ${x.spe && !ab ? `<div class="appel-nages">${NAGES.map(([v, l, nom]) => `<button class="${v === cur ? 'on' : ''} ${v === x.spe ? 'prevu' : ''}" data-nid="${esc(x.id)}" data-nage="${v}" aria-label="${nom}">${l}</button>`).join('')}</div>` : ''}</div>`;
       }).join('')}</div>`;
-    }).join('') : `<p class="note">Aucune série prévue aujourd'hui${PLAN ? '' : ' : charge d\'abord les séries depuis l\'accueil'}.</p>`}
-    ${a.absents.length || Object.keys(a.nages).length ? '<div class="actions"><button class="btn danger" id="ap-reset">Tout remettre comme prévu</button></div>' : ''}
+    }).join('') : `<p class="note">Aucune série prévue aujourd'hui${PLAN ? ' : appelle un groupe entier, puis crée tes séries avec « ＋ Nouvelle série »' : ' : charge d\'abord les séries depuis l\'accueil'}.</p>`}
+    ${(() => { const gs = [...new Set(((PLAN && PLAN.nageurs) || []).filter(actifN).map(n => String(n.groupe)))].filter(g => !a.groupes.includes(g)).sort();
+      return gs.length ? `<div class="actions">${gs.map(g => `<button class="btn" data-apg="${esc(g)}">＋ Appeler tout le groupe ${esc(g)}</button>`).join('')}</div>` : ''; })()}
+    ${a.absents.length || Object.keys(a.nages).length || a.groupes.length ? '<div class="actions"><button class="btn danger" id="ap-reset">Tout remettre comme prévu</button></div>' : ''}
   </div></div></div>`;
   $('#app .scroll').scrollTop = prevScroll;
   const apres = msg => { ecrireAppel(a); const n = appliquerAppelPartout(); renderAppel(); toast(msg + (n ? ` · ${n} série${n > 1 ? 's' : ''} mise${n > 1 ? 's' : ''} à jour` : '')); };
   $('#ap-ok').onclick = () => { view = retourAppel === 'chrono' && LIVE.length ? 'chrono' : 'setup'; render(); };
+  $('#app').querySelectorAll('[data-apg]').forEach(b => b.onclick = () => { a.groupes = [...a.groupes, b.dataset.apg]; apres(`Groupe ${b.dataset.apg} appelé`); });
   $('#app').querySelectorAll('[data-abs]').forEach(b => b.onclick = () => {
     const id = b.dataset.abs, x = liste.find(y => y.id === id), ab = a.absents.includes(id);
     a.absents = ab ? a.absents.filter(y => y !== id) : [...a.absents, id];
@@ -2492,7 +2614,7 @@ function renderAppel() {
     if (v === x.spe) delete a.nages[id]; else a.nages[id] = v;
     apres(`${x.nom} · ${NAGES.find(n => n[0] === v)[2]}`);
   });
-  if ($('#ap-reset')) armed($('#ap-reset'), 'Confirmer : tout le monde présent, nages prévues', () => { a.absents = []; a.nages = {}; apres('Appel remis comme prévu'); });
+  if ($('#ap-reset')) armed($('#ap-reset'), 'Confirmer : tout le monde présent, nages prévues', () => { a.absents = []; a.nages = {}; a.groupes = []; apres('Appel remis comme prévu'); });
 }
 
 function render() {
