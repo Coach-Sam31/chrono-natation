@@ -167,6 +167,13 @@ details.essai > * + * { margin-top: 12px; }
 .sq.cbq.off { opacity: .4; }
 .tile.swim .sq { opacity: .45; }
 .tile.wait.pause { border-style: dotted; }
+/* v36 : ⏸ / ▶ du repos individuel, à gauche des deux carrés ; signaux « départ groupé » et « dépassement probable » */
+.tile .cdrow { display: flex; align-items: center; gap: 8px; min-height: 0; }
+.sq.bq { flex-shrink: 0; max-height: none; width: max(var(--sq), 40px); height: max(var(--sq), 40px); background: var(--ink); color: var(--surface); border: 2px solid var(--surface); font-size: calc(var(--sq) * .5); }
+.sq.bq.lance { background: var(--start); color: var(--start-ink); border-color: var(--start); width: max(calc(var(--sq) * 1.3), 48px); height: max(calc(var(--sq) * 1.3), 48px); font-size: max(calc(var(--sq) * .8), 26px); }
+.tile.wait.bloque { border-style: dotted; border-width: 3px; }
+.tile.groupe, .tile.depasse { outline: 4px dashed var(--warn); outline-offset: -8px; }
+
 .nage-keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .nage-keys .pad-key { min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .nage-keys .pad-key small { font-family: var(--font-body); font-size: 12px; font-weight: 600; }
@@ -307,7 +314,7 @@ td.nf { color: var(--muted); font-style: italic; }
 <div id="layer"></div>
 
 <script>
-const APP_VERSION = 'v35';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
+const APP_VERSION = 'v36';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
 const KEY = 'chrono-maquette-v1';            // v10 : une seule série en cours. Reprise au premier lancement de la v11, puis vidée.
 const KEY_LIVE = 'chrono-live-v2';           // toutes les séries ouvertes (prêtes ou en cours)
 const KEY_HIST = 'chrono-maquette-historique-v1';
@@ -339,8 +346,10 @@ function tileOf(id) { return tileEls[S.uid + '|' + id]; }
 function idCourt(s) { const c = String(s.cfg.idSerie || '').replace(/^.*?-\d{8}-/, ''); return s.cfg.essai ? 'Essai' : s.cfg.creeeIci && c ? 'Série ' + c : c || String(s.cfg.groupe || 'Série'); }
 function nomSerie(s) { return idCourt(s) + (s.groupeNo ? ` · gr.${s.groupeNo}` : '') + (s.passage > 1 ? ` · p${s.passage}` : ''); }
 function detailSerie(s) {
-  const n = [...new Set(Object.values(s.cfg.nages || {}).filter(Boolean))];
-  return `${s.cfg.nbRep} × ${s.cfg.distance}${n.length > 1 ? ' spé' : n[0] ? ' ' + n[0] : s.cfg.nage ? ' ' + s.cfg.nage : ''}`;
+  const n = [...new Set(Object.values(s.cfg.nages || {}).filter(Boolean))], b = blocsDe(s);
+  const nage = n.length > 1 ? ' spé' : n[0] ? ' ' + n[0] : s.cfg.nage ? ' ' + s.cfg.nage : '';
+  const rep = enRepos(s) ? ` · r ${s.cfg.repos}" individuel${b ? ` · ${fmtCycle(b.repos)} entre les blocs` : ''}` : '';
+  return `${b ? `${s.cfg.nbRep / b.m} × (${b.m} × ${s.cfg.distance})` : `${s.cfg.nbRep} × ${s.cfg.distance}`}${nage}${rep}${s.cfg.split50 ? ' · split 50' : ''}`;
 }
 
 // ---------- Utilitaires ----------
@@ -440,11 +449,91 @@ function decale(t) {
 function baseDe(id) { return S.debut && S.debut[id] != null ? repOffset(S.debut[id]) : 0; }
 function repsReprise(s) { const v = Object.values(s.debut || {}).map(k => k + 1), a = Math.min(...v), b = Math.max(...v); return a === b ? `rép. ${a}` : `rép. ${a} à ${b} selon le nageur`; }
 function baseTete() { return S.debut ? repOffset(Math.min(...Object.values(S.debut))) : 0; }
-function dep(id, r) { return decale(S.T0 - baseDe(id) + repOffset(r) + (S.order[id][r] - 1) * S.cfg.vague * 1000); }
+function dep(id, r) { return enRepos() ? depRepos(id, r) : depFixe(id, r); }
+function depFixe(id, r) { return decale(S.T0 - baseDe(id) + repOffset(r) + (S.order[id][r] - 1) * S.cfg.vague * 1000); }
+
+// ---------- v36 : repos individuel, blocs, split du 50, repère AEC3 (décision de Sam, 03/12, décision #19) ----------
+// Chaque nageur repart `repos` secondes après SA propre arrivée (1er départ : en vagues, comme le départ fixe).
+// À chaque arrivée, l'app note l'instant et le repos à venir (S.rx[id][r] = { a, rep } pour le départ de la rép. r) :
+// changer le repos ensuite ne touche que les arrivées suivantes, et un temps corrigé dans le récap ne déplace aucun départ.
+function enRepos(s = S) { return !!s && !!s.cfg && s.cfg.depart === 'repos'; }
+function blocsDe(s = S) { const b = s.cfg.blocs; return b && +b.m > 0 ? b : null; }
+function reposAvant(r) { const b = blocsDe(); return b && r % b.m === 0 ? +b.repos || 0 : +S.cfg.repos || 0; }
+function blocDe(r) { const b = blocsDe(); return b ? Math.floor(r / b.m) + 1 : null; }
+// « S'arrête après le bloc N » : nombre de rép. que ce nageur nage vraiment
+function nbDe(id) { const k = S.cfg.sortApres && +S.cfg.sortApres[id], b = blocsDe(); return k && b ? Math.min(nb(), k * b.m) : nb(); }
+function appliquerSorties() {
+  S.lanes.flat().forEach(id => { for (let r = nbDe(id); r < nb(); r++) if (!S.res[id][r]) S.res[id][r] = { t: null, st: 'sorti' }; });
+}
+// Un décompte de repos est figé pendant une pause de la série : le temps de pause qui le recouvre s'ajoute.
+function figerPauses(a, t) {
+  for (const p of S.pauses || []) { const fin = p.at + p.dur; if (p.at < t && fin > a) t += fin - Math.max(p.at, a); }
+  if (S.pause && S.pause.at < t) t += Math.max(0, Date.now() - Math.max(S.pause.at, a));
+  return t;
+}
+// Départ de la rép. r : Infinity tant qu'il n'est pas connu (arrivée pas encore tapée) ou que le nageur est bloqué (⏸).
+function depRepos(id, r) {
+  if (r === 0) return decale(S.T0 + (S.order[id][0] - 1) * S.cfg.vague * 1000);
+  const l = S.lance && S.lance[id] && S.lance[id][r]; if (l != null) return l;
+  if (S.bloq && S.bloq[id] && S.bloq[id].r === r) return Infinity;
+  const x = S.rx && S.rx[id] && S.rx[id][r]; if (!x) return Infinity;
+  return figerPauses(x.a, x.a + x.rep * 1000);
+}
+function bloque(id) { return !!(S.bloq && S.bloq[id]); }
+// ⏸ sur un nageur au repos : décompte figé, la tuile affiche ▶. ▶ : départ immédiat.
+function bloquerRepos(id) {
+  if (!enRepos() || S.T0 == null || bloque(id)) return false;
+  const p = pending(id), now = Date.now(), d = p >= 1 ? dep(id, p) : NaN;
+  if (!(isFinite(d) && d > now)) return false;
+  pushUndo(`${S.names[id]} bloqué`); S.bloq = Object.assign({}, S.bloq, { [id]: { r: p, at: now } }); save(); return true;
+}
+function lancerMaintenant(id) {
+  const b = S.bloq && S.bloq[id]; if (!b) return false;
+  pushUndo(`${S.names[id]} relancé`);
+  S.lance = Object.assign({}, S.lance); S.lance[id] = Object.assign({}, S.lance[id], { [b.r]: Date.now() });
+  S.bloq = Object.assign({}, S.bloq); delete S.bloq[id];
+  save(); bip(1500, 0.2); return true;
+}
+// Split du 50 : sur toutes les rép. (« toutes ») ou sur celles choisies ([1, 5, 9]), pour une distance de plus de 50 m.
+function splitDu(r, s = S) { const v = s.cfg.split50; if (!v || !(s.cfg.distance > 50)) return false; return v === 'toutes' || (Array.isArray(v) && v.includes(r + 1)); }
+function splitDe(id, r) { return S.splits && S.splits[id] && S.splits[id][r] != null ? S.splits[id][r] : null; }
+function dernierSplit(id, r) { for (let k = r - 1; k >= 0; k--) { const x = S.res[id][k]; if (x && x.st === 'ok' && x.split != null) return x.split; } return null; }
+function splitAttendu(id, r) { return splitDu(r) && splitDe(id, r) == null; }
+// Temps le plus court accepté au 50 : 0,45 s/m (22,5"), et 60 % de son dernier 50.
+function splitMini(id, r) { const prev = dernierSplit(id, r); return Math.max(50 * 0.45, prev ? prev * 0.6 : 0); }
+// Prochain tap attendu d'un nageur (au 50 si le split est à prendre, sinon au mur d'arrivée) : sert à l'ordre des tuiles,
+// au « prochain » et aux signaux. Au repos : prochain départ + estimation (il redescend de lui-même) ; bloqué : en bas ; fini : tout en bas.
+function prochainTap(id) {
+  const p = pending(id); if (p < 0) return 2e15;
+  const d = dep(id, p); if (!isFinite(d)) return 1e15;
+  const est = expected(id, p) - d;
+  if (splitAttendu(id, p)) { const ps = dernierSplit(id, p); return d + (ps != null ? ps * 1000 : est / 2); }
+  return d + est;
+}
+function ordreLigne(l) {
+  const ids = S.lanes[l] || [], base = S.laneOrder[l] || ids, k = Object.fromEntries(ids.map(id => [id, prochainTap(id)]));
+  return [...ids].sort((a, b) => k[a] - k[b] || base.indexOf(a) - base.indexOf(b));
+}
+// Signaux (repos individuel) : deux taps attendus à moins de 2" (dépassement probable), deux départs à venir à moins de 3" (départ groupé).
+const DEPASSE_MS = 2000, GROUPE_MS = 3000;
+function paires(liste, ecart) {
+  const out = [];
+  for (let i = 0; i < liste.length; i++) for (let j = i + 1; j < liste.length; j++) if (Math.abs(liste[i][1] - liste[j][1]) < ecart) out.push([liste[i][0], liste[j][0]]);
+  return out;
+}
+function signauxLigne(l) {
+  const out = { depassement: [], departGroupe: [] };
+  if (!enRepos() || S.T0 == null) return out;
+  const now = Date.now(), ids = S.lanes[l] || [];
+  out.depassement = paires(ids.filter(id => nageEnCours(id, now)).map(id => [id, prochainTap(id)]), DEPASSE_MS);
+  out.departGroupe = paires(ids.map(id => { const p = pending(id); if (p < 0) return null; const d = dep(id, p); return isFinite(d) && d > now ? [id, d] : null; }).filter(Boolean), GROUPE_MS);
+  return out;
+}
 // Nombre de répétitions dont la tête de ligne est déjà partie (pauses comprises)
 function repsLancees() {
   if (S.T0 == null) return 0;
   const now = Date.now(); let n = 0;
+  if (enRepos()) return Math.max(0, ...S.lanes.flat().map(id => { const p = pending(id); return p < 0 ? nbDe(id) : now >= dep(id, p) ? p + 1 : p; }));
   for (let r = 0; r < nb(); r++) if (decale(S.T0 - baseTete() + repOffset(r)) <= now) n++;
   return n;
 }
@@ -601,6 +690,7 @@ function estNage(id) {
 }
 // Le pire cas : { l, id, k (place dans la ligne, 0 = tête), arr (arrivée estimée après le départ de la tête), estime } ; null si ça passe.
 function chevauchement() {
+  if (enRepos()) return null; // v36 : chacun repart après sa propre arrivée, rien ne peut se chevaucher au départ
   let pire = null;
   S.laneOrder.forEach((ids, l) => ids.forEach((id, k) => {
     const arr = k * S.cfg.vague + estNage(id);
@@ -883,14 +973,19 @@ function lignesSheet(s) {
   const d = new Date(s.T0), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const c = s.cfg, rows = [];
   s.lanes.forEach((ids, l) => ids.forEach(id => s.res[id].forEach((x, r) => {
+    if (x && x.st === 'sorti') return; // v36 : s'est arrêté après son bloc, comme prévu : pas une rép. manquée
     const cb = cbOf(id, r);
     rows.push({
       date, groupe: c.groupe, id_serie: c.idSerie + (s.passage > 1 ? '#' + s.passage : ''), distance: c.distance, nage: nageDe(id, r), bassin_m: c.bassin, nb_rep: c.nbRep,
-      cycle_s: cycleAt(r), vague_s: c.vague, ligne: laneLabel(l), ordre: s.order[id][r], id_nageur: id,
+      cycle_s: enRepos(s) ? '' : cycleAt(r), vague_s: c.vague, ligne: laneLabel(l), ordre: s.order[id][r], id_nageur: id,
       nom: s.info[id].nom, prenom: s.info[id].prenom, rep: r + 1,
       temps_s: x && x.st === 'ok' ? Math.round(x.t * 100) / 100 : '', coups_bras: cb ? cb.map(v => v ?? '').join(';') : '',
       rpe: rpeOf(id) ?? '', statut: x ? x.st : 'manque', appareil: appareil(),
-      passage: s.passage || 1, code: (c.codes && c.codes[id]) || c.code || ''
+      passage: s.passage || 1, code: (c.codes && c.codes[id]) || c.code || '',
+      // v36 : colonnes Y à AB de Resultats
+      split50_s: x && x.split != null ? Math.round(x.split * 100) / 100 : '',
+      repos_s: x && x.repos != null ? Math.round(x.repos * 100) / 100 : '',
+      bloque: enRepos(s) ? (x && x.bloque ? 'oui' : 'non') : '', bloc: blocDe(r) ?? ''
     });
   })));
   S = prev; return rows;
@@ -995,6 +1090,11 @@ function openNage(id) {
 function nageEnCours(id, t) { if (S.T0 == null) return false; const p = pending(id); return p >= 0 && t >= dep(id, p); }
 function tapCarre(id, quoi) {
   if (quoi === 'nage') { openNage(id); return; }
+  if (quoi === 'bq') { // v36 : ⏸ fige le décompte de ce nageur, ▶ le fait partir tout de suite
+    if (bloque(id)) { if (lancerMaintenant(id)) toast(`${S.names[id]} parti`); }
+    else if (bloquerRepos(id)) toast(`${S.names[id]} bloqué · touche ▶ pour le lancer`);
+    tick(); return;
+  }
   const r = cbTarget(id) ?? S.res[id].reduce((acc, x, i) => (x && x.st === 'ok' ? i : acc), -1);
   if (r >= 0) openPad(id, r); else { flash(id); toast('Coups de bras : après sa première répétition'); }
 }
@@ -1004,7 +1104,8 @@ function snapshot() {
   const c = S.cfg;
   return JSON.stringify({ res: S.res, order: S.order, queue: S.queue, laneOrder: S.laneOrder, lanes: S.lanes, T0: S.T0, absents: S.absents || [], sortis: S.sortis || [],
     pauses: S.pauses || [], pause: S.pause || null, cyc: S.cyc || [], prevu: S.prevu, appelFait: S.appelFait, // v35 : un remplacement annulé remet l'appel comme avant
-    p: { nbRep: c.nbRep, cycle: c.cycle, vague: c.vague, distance: c.distance, countReps: c.countReps || [], cibles: c.cibles || {}, perLane: c.perLane } });
+    splits: S.splits || {}, rx: S.rx || {}, bloq: S.bloq || {}, lance: S.lance || {}, // v36
+    p: { nbRep: c.nbRep, cycle: c.cycle, vague: c.vague, distance: c.distance, countReps: c.countReps || [], cibles: c.cibles || {}, perLane: c.perLane, repos: c.repos } });
 }
 // Chaque action annulable porte un libellé : « Annuler » dit ce qu'il défait (« Léa, arrivée rép. 4 »).
 // Une seule pile pour toutes les séries ouvertes : « Annuler » défait le dernier geste, quelle que soit sa série.
@@ -1041,17 +1142,34 @@ function tap(id, t) {
   let q = p; while (q + 1 < nb() && t >= dep(id, q + 1)) q++;
   // Arrivée après son départ suivant (il n'a pas tenu le départ) : ce tap reste l'arrivée de la répétition qu'il vient de nager,
   // pas un temps de 2 s sur la suivante. On recule tant que le temps serait impossible.
-  while (q > p && (t - dep(id, q)) / 1000 < tempsMini(id, q)) q--;
+  const mini = k => (splitAttendu(id, k) ? splitMini(id, k) : tempsMini(id, k));
+  while (q > p && (t - dep(id, q)) / 1000 < mini(q)) q--;
   // Tap impossible (goutte d'eau, doigt qui frôle) : arrivée bien trop rapide pour ce nageur → ignoré.
-  const duree = (t - dep(id, q)) / 1000;
-  if (duree < tempsMini(id, q)) {
-    flashRefus(id); toast(`Tap ignoré : ${S.names[id]} en ${fmt(duree, 1)}, trop tôt · appui long pour corriger`);
+  const duree = (t - dep(id, q)) / 1000, au50 = splitAttendu(id, q);
+  if (duree < mini(q)) {
+    flashRefus(id); toast(`Tap ignoré : ${S.names[id]} en ${fmt(duree, 1)}${au50 ? ' au 50' : ''}, trop tôt · appui long pour corriger`);
     return;
   }
-  pushUndo(`${S.names[id]}, arrivée rép. ${q + 1}`);
+  pushUndo(`${S.names[id]}, ${au50 ? '50 m' : 'arrivée'} rép. ${q + 1}`);
   while (p < q) { S.res[id][p] = { t: null, st: 'manque', auto: true }; p++; }
-  S.res[id][p] = { t: duree, st: 'ok' };
-  moveToEnd(id); save(); scheduleDisplay(laneOf(id)); checkFinish();
+  const r_ = rt(); r_.lastTap = Date.now();
+  // v36 : 1er tap d'une rép. avec split = passage au 50 ; la rép. continue.
+  if (au50) {
+    S.splits = Object.assign({}, S.splits); S.splits[id] = Object.assign([], S.splits[id]); S.splits[id][p] = duree;
+    save(); const el = tileOf(id); if (el) { el.classList.add('tapped'); setTimeout(() => el.classList.remove('tapped'), 600); }
+    bip(1300, 0.05); return;
+  }
+  const res = { t: duree, st: 'ok' }, sp = splitDe(id, p);
+  if (sp != null) res.split = sp;
+  if (enRepos()) {
+    const x = S.rx && S.rx[id] && S.rx[id][p];
+    res.repos = p > 0 && x ? Math.round(dep(id, p) - x.a) / 1000 : null;
+    res.bloque = !!(S.lance && S.lance[id] && S.lance[id][p] != null);
+    // Son prochain départ : dans `repos` secondes (1' après la dernière rép. d'un bloc)
+    if (p + 1 < nbDe(id)) { S.rx = Object.assign({}, S.rx); S.rx[id] = Object.assign([], S.rx[id]); S.rx[id][p + 1] = { a: t, rep: reposAvant(p + 1) }; }
+  }
+  S.res[id][p] = res;
+  moveToEnd(id); save(); if (!enRepos()) scheduleDisplay(laneOf(id)); checkFinish();
   const el = tileOf(id); if (el) { el.classList.add('tapped'); setTimeout(() => el.classList.remove('tapped'), 600); }
   bip(1000, 0.07);
 }
@@ -1068,7 +1186,9 @@ function tempsMini(id, r) {
 function markPending(id, st) {
   const p = pending(id); if (p < 0) return;
   pushUndo(`${S.names[id]}, rép. ${p + 1} ${st === 'manque' ? 'manquée' : 'non faite'}`); S.res[id][p] = { t: null, st }; moveToEnd(id);
-  rt().display[laneOf(id)] = [...S.queue[laneOf(id)]]; save(); checkFinish();
+  if (enRepos()) { if (p + 1 < nbDe(id)) S.bloq = Object.assign({}, S.bloq, { [id]: { r: p + 1, at: Date.now() } }); }
+  else rt().display[laneOf(id)] = [...S.queue[laneOf(id)]];
+  save(); checkFinish();
 }
 
 // Fin de série : automatique quand chaque nageur a toutes ses répétitions, ou via « Terminer ».
@@ -1102,7 +1222,11 @@ function finishSeries(manual) {
   else { S = s; view = 'recap'; render(); toast("Série terminée · rangée dans l'historique"); }
   setTimeout(autoEnvoi, 1500);
 }
-function setResult(id, r, val) { pushUndo(); S.res[id][r] = val; touched(); save(); }
+function setResult(id, r, val) {
+  pushUndo(); const old = S.res[id][r];
+  if (old && val && val.st !== 'sorti') ['split', 'repos', 'bloque'].forEach(k => { if (old[k] !== undefined && val[k] === undefined) val[k] = old[k]; });
+  S.res[id][r] = val; touched(); save();
+}
 function nextCycle() { return repsLancees(); }
 function moveInOrder(id, dir) {
   const l = laneOf(id), arr = S.laneOrder[l], i = arr.indexOf(id), j = i + dir;
@@ -1209,6 +1333,7 @@ function aiguille(now) { return Math.floor(((((now - phaseTrotteuse()) % 60000) 
 function lancerDepart(t0) {
   pushUndo(`départ de ${nomSerie(S)}`);
   S.T0 = t0; S.pauses = []; S.pause = null; numeroterPassage();
+  if (enRepos() || S.cfg.sortApres) appliquerSorties();
   const r = rt(); r.departPrevu = null; r.bip = null;
   save(); keepAwake(); bip(1500, 0.35); renderChrono();
 }
@@ -1374,6 +1499,8 @@ function renderSetup() {
     <p class="note">Coups de bras comptés longueur par longueur sur les répétitions indiquées, par exemple <b>1;4;8</b>. Laisse vide pour ne pas compter.</p>
     <p class="note">Exemple de départ : 1'40 s'écrit <b>1:40</b>.</p>
     <div class="actions"><button class="btn go" id="start">Préparer la série d'essai</button></div>
+    <p class="note"><b>Repos individuel (v36)</b> : la série type 3 × (4 × 100), repos 20" après sa propre arrivée, 1' entre les blocs, 50 m chronométré, 16 nageurs fictifs sur 3 lignes ; les 4 derniers (2013) s'arrêtent après le bloc 1.</p>
+    <div class="actions"><button class="btn" id="start-repos">Préparer l'essai en repos individuel</button></div>
     </details>
     <h2>Historique</h2>
     ${HIST.length ? `<div class="hist">${HIST.map((h, i) => `<button class="hist-item" data-i="${i}"><b>${h.cfg.essai ? 'Essai' : esc(h.cfg.groupe) + ' · ' + esc(nomSerie(h))} · ${h.cfg.nbRep} × ${h.cfg.distance} · départ ${fmtCycle(h.cfg.cycle)} · ${h.lanes.flat().length} nageurs</b><span>${fmtDate(h.endedAt)} · ${etatExport(h)}</span></button>`).join('')}</div>`
@@ -1424,10 +1551,26 @@ function renderSetup() {
     newSeries({ distance: parseInt($('#f-dist').value, 10) || 100, nbRep, cycle, bassin: +$('#f-pool').value, countReps, vague: +$('#f-vag').value, lanes: +$('#f-lanes').value, perLane: +$('#f-per').value });
     view = 'chrono'; render();
   };
+  $('#start-repos').onclick = () => { essaiRepos(); view = 'chrono'; render(); };
+}
+// v36 : essai de la série type en repos individuel (essai à sec sur l'iPad avant la v37, qui permettra de la créer pour de vrai)
+function essaiRepos() {
+  const tailles = [6, 5, 5], lanes = [], names = {}, sortApres = {}; let k = 0;
+  tailles.forEach(n => { const ids = []; for (let i = 0; i < n; i++) { const id = 's' + k; names[id] = NAMES[k++]; ids.push(id); } lanes.push(ids); });
+  [lanes[0][5], lanes[1][4], lanes[2][3], lanes[2][4]].forEach(id => { sortApres[id] = 1; names[id] += ' ·13'; });
+  return buildSeries({ essai: true, nage: 'NL', distance: 100, nbRep: 12, cycle: 0, vague: 5, bassin: 25, countReps: [], lanes: 3, perLane: 6,
+    depart: 'repos', repos: 20, blocs: { n: 3, m: 4, repos: 60 }, split50: 'toutes', repere: 'premier', sortApres }, lanes, names, {});
 }
 // Écart au temps cible : « +0,4" » (plus lent) ou « −0,6" » (plus vite)
 function fmtEcart(d) { return (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1).replace('.', ',') + '"'; }
-function cibleDe(id) { return (S.cfg.cibles && S.cfg.cibles[id]) || null; }
+function cibleDe(id) {
+  if (S.cfg.repere === 'premier') { const x = S.res[id].find(x => x && x.st === 'ok'); if (x) return x.t; } // v36 : son 1er 100 devient sa cible
+  return (S.cfg.cibles && S.cfg.cibles[id]) || null;
+}
+function cibleSplit(id) {
+  if (S.cfg.repere === 'premier') { const x = S.res[id].find(x => x && x.st === 'ok' && x.split != null); if (x) return x.split; }
+  return null;
+}
 function fmtCycle(sec) { const m = Math.floor(sec / 60), s = Math.round(sec - m * 60); return `${m}:${String(s).padStart(2, '0')}`; }
 
 // Bouton d'une série prête (accueil et « + Série ») : où elle en est sur cet appareil
@@ -1580,14 +1723,14 @@ function openRegler() {
     <h2>Régler · ${esc(nomSerie(S))}</h2>
     <div class="form">
       <div class="field"><label for="g-rep">Répétitions</label><input id="g-rep" type="number" inputmode="numeric" min="1" max="40" value="${c.nbRep}"></div>
-      <div class="field"><label for="g-cyc">Départ (cycle)</label><input id="g-cyc" type="text" inputmode="decimal" value="${fmtCycle(c.cycle)}"></div>
+      <div class="field"><label for="g-cyc">${enRepos() ? 'Repos individuel' : 'Départ (cycle)'}</label><input id="g-cyc" type="text" inputmode="decimal" value="${fmtCycle(enRepos() ? +c.repos || 0 : c.cycle)}"></div>
       <div class="field"><label for="g-vag">Vague</label><select id="g-vag">${vagues.map(v => `<option value="${v}" ${v == c.vague ? 'selected' : ''}>${v}"</option>`).join('')}</select></div>
       <div class="field"><label for="g-dist">Distance (m)</label><input id="g-dist" type="number" inputmode="numeric" value="${c.distance}"></div>
       <div class="field"><label for="g-cb">Rép. avec coups de bras</label><input id="g-cb" type="text" inputmode="numeric" value="${(c.countReps || []).join(';')}"></div>
     </div>
     <p class="note">Départ 1'40 s'écrit <b>1:40</b>. Changer la distance retire les temps cibles : ils valaient pour ${c.distance} m.</p>
     <button class="btn go big" id="g-ok">Enregistrer</button>
-    ${S.laneOrder.flat().length > 1 ? '<button class="btn" id="g-couper">✂ Couper en deux groupes</button>' : ''}
+    ${S.laneOrder.flat().length > 1 && !enRepos() ? '<button class="btn" id="g-couper">✂ Couper en deux groupes</button>' : ''}
     <button class="btn danger" id="g-del">Retirer du bassin (elle ne sera pas nagée)</button>
     <button class="btn big" id="g-close">Fermer</button>
   </div></div>`;
@@ -1596,13 +1739,13 @@ function openRegler() {
   if ($('#g-couper')) $('#g-couper').onclick = openCouper;
   $('#g-ok').onclick = () => {
     const cycle = parseTime($('#g-cyc').value);
-    if (!cycle) { toast('Départ illisible : écris par exemple 1:40'); return; }
+    if (!cycle && !(enRepos() && cycle === 0)) { toast('Départ illisible : écris par exemple 1:40'); return; }
     const n = Math.max(1, Math.min(40, parseInt($('#g-rep').value, 10) || c.nbRep)), dist = parseInt($('#g-dist').value, 10) || c.distance;
     pushUndo(`réglages de ${nomSerie(S)}`);
     c.countReps = [...new Set($('#g-cb').value.split(/[^0-9]+/).map(Number).filter(k => k >= 1))].sort((a, b) => a - b);
-    setNbRep(n); c.cycle = cycle; c.vague = +$('#g-vag').value;
+    setNbRep(n); if (enRepos()) c.repos = cycle; else c.cycle = cycle; c.vague = +$('#g-vag').value;
     if (dist !== c.distance) { c.distance = dist; c.cibles = {}; S.cb = {}; }
-    save(); closeLayer(); renderChrono(); toast(`${nomSerie(S)} : ${n} × ${dist} · départ ${fmtCycle(cycle)} · vagues ${c.vague}"`);
+    save(); closeLayer(); renderChrono(); toast(`${nomSerie(S)} : ${n} × ${dist} · ${enRepos() ? `repos ${cycle}"` : `départ ${fmtCycle(cycle)}`} · vagues ${c.vague}"`);
   };
   armed($('#g-del'), 'Confirmer : retirer du bassin', () => {
     const s = S; LIVE = LIVE.filter(x => x !== s); undoStack = undoStack.filter(e => e.uid !== s.uid); delete RT[s.uid];
@@ -1630,12 +1773,17 @@ function arreterApres() {
 // dans ce cas le changement vaut à partir du départ suivant. Renvoie le n° de la 1re répétition qui part au nouveau cycle.
 // ---------- Départ réglable en un geste depuis la bande (v16, retour du 17/11, demande 4) ----------
 // « − Dpt 0:35 + » : avant le départ, change le départ de la série ; en cours, celui des rép. à venir (jamais à moins de 5 s).
-function depCourant() { return started(S) ? cycleAt(Math.max(0, nb() - 2)) : S.cfg.cycle; }
+function depCourant() { return enRepos() ? +S.cfg.repos || 0 : started(S) ? cycleAt(Math.max(0, nb() - 2)) : S.cfg.cycle; }
 function dptHtml(s) {
-  return withS(s, () => `<span class="dpt" role="group" aria-label="Départ"><button class="btn" data-a="dm" aria-label="Départ moins 5 secondes">−5"</button><button class="btn dpt-v" data-a="dset">Dpt <b class="num">${fmtCycle(depCourant())}</b></button><button class="btn" data-a="dp" aria-label="Départ plus 5 secondes">+5"</button></span>`);
+  return withS(s, () => `<span class="dpt" role="group" aria-label="Départ"><button class="btn" data-a="dm" aria-label="Départ moins 5 secondes">−5"</button><button class="btn dpt-v" data-a="dset">${enRepos() ? 'Repos' : 'Dpt'} <b class="num">${enRepos() ? depCourant() + '"' : fmtCycle(depCourant())}</b></button><button class="btn" data-a="dp" aria-label="Départ plus 5 secondes">+5"</button></span>`);
 }
 function reglerDepart(c) {
   c = Math.round(c);
+  if (enRepos()) { // v36 : le repos vaut pour les prochaines arrivées ; ceux qui sont déjà au repos gardent le leur
+    c = Math.max(0, c); if (c === +S.cfg.repos) return;
+    pushUndo(`repos de ${nomSerie(S)}`); S.cfg.repos = c; save(); renderChrono();
+    toast(`${nomSerie(S)} : repos ${c}"${started(S) ? ' pour les prochaines arrivées' : ''}`); return;
+  }
   if (c < 10) { toast('Départ trop court : 0:10 au minimum'); return; }
   if (!started(S)) {
     if (c === S.cfg.cycle) return;
@@ -1650,8 +1798,8 @@ function openDepart() {
   const draw = () => {
     $('#layer').innerHTML = `
     <div class="overlay" id="ov"><div class="sheet" style="width:min(520px,100%)" role="dialog" aria-label="Départ">
-      <h2>Départ · ${esc(nomSerie(s))}</h2>
-      <p class="note">${started(s) ? 'Pour les rép. à venir. Les temps déjà pris ne bougent pas ; le prochain départ laisse toujours au moins 5".' : 'Pour toute la série.'}</p>
+      <h2>${enRepos(s) ? 'Repos individuel' : 'Départ'} · ${esc(nomSerie(s))}</h2>
+      <p class="note">${enRepos(s) ? 'Chacun repart ce temps-là après sa propre arrivée. Vaut pour les prochaines arrivées.' : started(s) ? 'Pour les rép. à venir. Les temps déjà pris ne bougent pas ; le prochain départ laisse toujours au moins 5".' : 'Pour toute la série.'}</p>
       <div class="dpt-big num">${fmtCycle(v)}</div>
       <div class="row">${[-10, -5, 5, 10].map(d => `<button class="btn big" data-d="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}"</button>`).join('')}</div>
       <div class="field"><label for="d-val">Ou écris-le (1:40)</label><input id="d-val" type="text" inputmode="decimal" value="${fmtCycle(v)}"></div>
@@ -1660,7 +1808,7 @@ function openDepart() {
     </div></div>`;
     $('#ov').addEventListener('pointerdown', e => { if (e.target.id === 'ov') closeLayer(); });
     $('#d-close').onclick = closeLayer;
-    $('#layer').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { v = Math.max(10, v + +b.dataset.d); draw(); });
+    $('#layer').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { v = Math.max(enRepos(s) ? 0 : 10, v + +b.dataset.d); draw(); });
     $('#d-val').onchange = () => { const x = parseTime($('#d-val').value); if (x) { v = x; draw(); } else toast('Départ illisible : écris par exemple 1:40'); };
     $('#d-ok').onclick = () => { const x = parseTime($('#d-val').value) || v; closeLayer(); if (LIVE.includes(s)) { S = s; reglerDepart(x); } };
   };
@@ -1679,6 +1827,19 @@ function changerDepart(c) {
 }
 function openAjuster() {
   layerUid = S.uid;
+  if (enRepos()) {
+    $('#layer').innerHTML = `
+    <div class="overlay" id="ov"><div class="sheet" role="dialog" aria-label="Ajuster la série">
+      <h2>Ajuster · ${esc(nomSerie(S))}</h2>
+      <p class="note">Repos individuel : chacun repart ${S.cfg.repos}" après son arrivée${blocsDe() ? `, ${fmtCycle(blocsDe().repos)} entre les blocs` : ''}. « Repos » sur la bande le change pour les prochaines arrivées ; ⏸ sur une tuile retient un nageur, ▶ le lance. Les temps déjà pris sont gardés.</p>
+      <button class="btn danger" id="j-end">Terminer la série maintenant</button>
+      <button class="btn big" id="j-close">Fermer</button>
+    </div></div>`;
+    $('#ov').addEventListener('pointerdown', e => { if (e.target.id === 'ov') closeLayer(); });
+    $('#j-close').onclick = closeLayer;
+    armed($('#j-end'), 'Confirmer : terminer la série', () => finishSeries(true));
+    return;
+  }
   const L = repsLancees(), reste = nb() - L;
   $('#layer').innerHTML = `
   <div class="overlay" id="ov"><div class="sheet" role="dialog" aria-label="Ajuster la série">
@@ -1780,7 +1941,7 @@ function fillLanes(box) {
     const tiles = lane.querySelector('.tiles');
     ids.forEach(id => {
       const el = document.createElement('div'); el.className = 'tile';
-      el.innerHTML = `<div class="name"><span class="repn" hidden></span>${esc(S.names[id])}</div><div class="time num"></div><div class="cd num" hidden></div><div class="meta num"></div><div class="sqs"><div class="sq nage" data-sq="nage"></div><div class="sq cbq off" data-sq="cb">CB</div></div>`;
+      el.innerHTML = `<div class="name"><span class="repn" hidden></span>${esc(S.names[id])}</div><div class="time num"></div>${enRepos() ? '<div class="cdrow"><div class="cd num" hidden></div><div class="sq bq" data-sq="bq" hidden></div></div>' : '<div class="cd num" hidden></div>'}<div class="meta num"></div><div class="sqs"><div class="sq nage" data-sq="nage"></div><div class="sq cbq off" data-sq="cb">CB</div></div>`;
       bindPress(el, id); tiles.appendChild(el); tileEls[S.uid + '|' + id] = el;
     });
     box.appendChild(lane);
@@ -1858,12 +2019,19 @@ function tickSerie(now) {
     }
     if (rg) rg.hidden = !finished;
   }
+  // v36, repos individuel : les tuiles se rangent dans l'ordre du prochain tap attendu (1 s après un tap, jamais doigt posé).
+  if (enRepos() && S.T0 != null && !presses.size && now - (r.lastTap || 0) >= DISPLAY_DELAY_MS) {
+    const o = S.lanes.map((_, l) => ordreLigne(l));
+    if (o.some((x, l) => (r.display[l] || []).join() !== x.join())) { r.display = o; buildGrid(S); return true; }
+  }
   // Rang d'arrivée attendu, ligne par ligne, parmi les nageurs dans l'eau (toutes répétitions confondues) : 1 = le prochain au mur.
-  const rang = {};
+  const rang = {}, sig = {};
   if (S.T0 != null) S.lanes.forEach(ids => ids
     .map(id => [id, pending(id)]).filter(([id, p]) => p >= 0 && now >= dep(id, p))
-    .map(([id, p]) => [id, expected(id, p)]).sort((a, b) => a[1] - b[1])
+    .map(([id]) => [id, prochainTap(id)]).sort((a, b) => a[1] - b[1])
     .forEach(([id], i) => { rang[id] = i + 1; }));
+  if (enRepos() && S.T0 != null) S.lanes.forEach((_, l) => { const g = signauxLigne(l);
+    g.depassement.flat().forEach(id => { sig[id] = 'depasse'; }); g.departGroupe.flat().forEach(id => { sig[id] = 'groupe'; }); });
   for (const id of S.lanes.flat()) {
     const el = tileOf(id); if (!el) continue;
     const p = pending(id), r = S.res[id];
@@ -1881,18 +2049,26 @@ function tickSerie(now) {
     // Une forme par information (retour terrain du 10/11) : dans l'eau = tuile blanche et temps qui défile ;
     // au mur = tuile foncée, temps nagé en gros ; décompte = pastille « ⏱ 12" » toujours au même endroit ; 3 dernières s = rouge.
     let cls = 'tile', time = '', meta = '', cd = '';
-    const cible = cibleDe(id), ecart = x => (cible && x ? `cible ${fmtEcart(x.t - cible)} · ` : '');
+    const cible = cibleDe(id), premier = S.cfg.repere === 'premier' && S.res[id].find(x => x && x.st === 'ok');
+    const ecart = x => (x && x === premier ? 'repère · ' : cible && x ? `cible ${fmtEcart(x.t - cible)}${x.split != null && cibleSplit(id) ? ` (50 ${fmtEcart(x.split - cibleSplit(id))})` : ''} · ` : '');
     if (p < 0) { cls += ' done'; time = last ? fmt(last.t) : 'Fini'; meta = ecart(last) + 'série finie'; }
     else if (S.T0 == null) { cls += ' wait'; time = `${S.order[id][p]}ᵉ départ`; meta = (cible ? `cible ${fmt(cible, 1)} · ` : '') + `rép. ${p + 1} / ${nb()}`; }
     else {
       const d = dep(id, p);
       meta = `rép. ${p + 1} / ${nb()}`;
-      if (now < d) {
+      if (now < d && !isFinite(d)) {
+        // v36 : bloqué (⏸) ou départ pas encore connu : rien ne part tant que Sam ne touche pas ▶
+        const prev = p > 0 ? r[p - 1] : null;
+        cls += ' wait rest bloque'; time = prev && prev.st === 'ok' ? fmt(prev.t) : 'au mur'; cd = '⏸ bloqué';
+        meta = `touche ▶ pour le lancer · rép. ${p + 1} / ${nb()}`;
+      }
+      else if (now < d) {
         const reste = Math.ceil((d - now) / 1000), prev = p > 0 ? r[p - 1] : null, fige = !!S.pause;
+        if (sig[id] === 'groupe') cls += ' groupe';
         cls += ' wait' + (fige ? ' pause' : d - now <= 3000 ? ' go' : '');
         if (!fige && d - now <= 3000) time = `${reste}"`; // le lancer : chiffre seul, énorme, sur fond rouge
         else {
-          cd = `${fige ? '⏸' : '⏱'} ${reste}"`;
+          cd = `${fige ? '⏸' : '⏱'} ${reste}"${sig[id] === 'groupe' ? ' · groupé' : ''}`;
           // Au mur : le temps nagé en gros, et dessous l'écart à sa cible (plus besoin de calculer de tête)
           if (prev && prev.st === 'ok') { cls += ' rest'; time = fmt(prev.t); meta = (cible ? ecart(prev) : 'au mur · ') + `rép. ${p + 1} / ${nb()}`; }
           else time = p === 0 ? 'au départ' : 'au mur';
@@ -1904,7 +2080,11 @@ function tickSerie(now) {
         cls += ' swim' + ((p + 1) % 2 ? ' ra' : ' rb') + (k === 1 ? ' next' : '');
         time = k === 1 ? 'prochain' : `${k}ᵉ au mur`;
         meta = `${fmt((now - d) / 1000, 1)} · rép. ${p + 1} / ${nb()}`;
-        if (now >= expected(id, p) - HOT_BEFORE_MS) cls += ' hot';
+        // v36 : passage au 50 pris → son temps et l'écart à son repère, à la place du chrono qui défile
+        const sp = splitDe(id, p), cs = cibleSplit(id);
+        if (sp != null) meta = `50 : ${fmt(sp, 1)}${cs && p > 0 ? ` (${fmtEcart(sp - cs)})` : ''} · rép. ${p + 1} / ${nb()}`;
+        if (sig[id] === 'depasse') { cls += ' depasse'; meta = '≈ dépassement · ' + meta; }
+        if (now >= prochainTap(id) - HOT_BEFORE_MS) cls += ' hot';
       }
     }
     if (S.T0 != null && cbTarget(id) != null) { cls += ' cb'; meta = 'CB à noter' + (meta ? ' · ' + meta : ''); }
@@ -1917,6 +2097,16 @@ function tickSerie(now) {
       const cq = 'sq cbq' + (lastOk < 0 ? ' off' : du ? ' due' : ''), ct = lastOk >= 0 && !du && cbComplete(id, lastOk) ? 'CB✓' : 'CB';
       if (sc.className !== cq) sc.className = cq;
       if (sc.textContent !== ct) sc.textContent = ct;
+    }
+    const bq = el.querySelector('.bq');
+    if (bq) {
+      const d = p >= 0 && S.T0 != null ? dep(id, p) : NaN, bl = p >= 0 && S.T0 != null && bloque(id);
+      const au = !bl && p >= 1 && S.T0 != null && isFinite(d) && d > now, etat = bl ? 'lance' : au ? 'bloq' : '';
+      if (bq.dataset.e !== etat) {
+        bq.dataset.e = etat; bq.removeAttribute('data-bloq'); bq.removeAttribute('data-lance');
+        if (etat) bq.setAttribute('data-' + etat, id);
+        bq.textContent = bl ? '▶' : au ? '⏸' : ''; bq.className = 'sq bq' + (bl ? ' lance' : ''); bq.hidden = !etat;
+      }
     }
     if (el.classList.contains('pressing')) cls += ' pressing';
     if (el.classList.contains('tapped')) cls += ' tapped';
@@ -1949,7 +2139,8 @@ function openMenu(id) {
       <button class="btn" id="m-miss">Manqué (rép. ${p + 1})</button>
       <button class="btn" id="m-nf">Non faite (rép. ${p + 1})</button>
     </div>
-    <button class="btn danger" id="m-out">Sort de l'eau (rép. ${p + 1} à ${nb()} non faites)</button>` : '<p class="note">Série terminée pour ce nageur.</p>'}
+    <button class="btn danger" id="m-out">Sort de l'eau (rép. ${p + 1} à ${nb()} non faites)</button>
+    ${enRepos() && bloque(id) ? '<button class="btn go" id="m-lance">▶ Le lancer maintenant</button>' : enRepos() && p >= 1 && isFinite(dep(id, p)) && dep(id, p) > Date.now() ? '<button class="btn" id="m-bloq">⏸ Retenir son départ</button>' : ''}` : '<p class="note">Série terminée pour ce nageur.</p>'}
     ${lastOk >= 0 ? `<button class="btn" id="m-cb">Coups de bras (rép. ${lastOk + 1})</button>` : ''}
     <button class="btn" id="m-nage">Nage : ${lettreNage(nageDe(id, repCourante(id)))} · changer…</button>
     <button class="btn" id="m-fix">Corriger un temps…</button>
@@ -1972,6 +2163,8 @@ function openMenu(id) {
   else if (p >= 0) {
     armed($('#m-out'), "Confirmer : sort de l'eau", () => { withdraw(id); closeLayer(); buildGrid(); toast(`${S.names[id]} sorti de l'eau · les autres gardent leur vague`); });
     $('#m-miss').onclick = () => { markPending(id, 'manque'); closeLayer(); buildGrid(); };
+    if ($('#m-lance')) $('#m-lance').onclick = () => { tapCarre(id, 'bq'); closeLayer(); };
+    if ($('#m-bloq')) $('#m-bloq').onclick = () => { tapCarre(id, 'bq'); closeLayer(); };
     $('#m-nf').onclick = () => { markPending(id, 'non_faite'); closeLayer(); buildGrid(); };
   }
   if (lastOk >= 0) $('#m-cb').onclick = () => { closeLayer(); openPad(id, lastOk); };
@@ -2078,9 +2271,11 @@ function renderRecap() {
       const cb = a ? `<div class="cbline num">${cbText(a)}</div>` : missing ? `<div class="cbline">CB à noter</div>` : '';
       const attrs = `data-id="${id}" data-r="${r}"`;
       if (!x) return `<td class="cell" ${attrs}>·${cb}</td>`;
+      if (x.st === 'sorti') return `<td class="cell nf">—</td>`;
       if (x.st === 'manque') return `<td class="cell manque" ${attrs}>manqué${cb}</td>`;
       if (x.st === 'non_faite') return `<td class="cell nf" ${attrs}>non faite${cb}</td>`;
-      return `<td class="cell ${missing ? 'cb-missing' : ''}" ${attrs}>${fmt(x.t)}${cb}</td>`;
+      const plus = (x.split != null ? `<div class="cbline num">50 : ${fmt(x.split)}</div>` : '') + (x.repos != null ? `<div class="cbline num">r ${Math.round(x.repos)}"${x.bloque ? ' ⏸' : ''}</div>` : '');
+      return `<td class="cell ${missing ? 'cb-missing' : ''}" ${attrs}>${fmt(x.t)}${plus}${cb}</td>`;
     }).join('')}<td><b>${fmt(avg)}</b>${cbAvgHtml(id)}</td>
       <td class="cell rpe-cell" data-rpe="${id}">${rpeOf(id) != null ? `<b>${rpeOf(id)}</b>` : '<span class="todo">à noter</span>'}</td></tr>`;
   }).join('')).join('');
@@ -2088,7 +2283,8 @@ function renderRecap() {
   <div class="view"><div class="scroll"><div class="panel" style="max-width:none">
     <div class="bar"><h1>${S.done ? 'Série terminée' : 'Récap en cours'} · ${esc(nomSerie(S))} · ${S.cfg.nbRep} × ${S.cfg.distance}</h1><div class="spacer"></div>
       ${S.done ? `${LIVE.length ? '<button class="btn go" id="bassin">Retour au bassin</button>' : ''}<button class="btn ${LIVE.length ? '' : 'go'}" id="home">Accueil</button>` : `<button class="btn go" id="back">Retour au bassin</button>`}</div>
-    ${S.done ? `<p class="note">${fmtDate(S.endedAt)} · départ ${fmtCycle(S.cfg.cycle)} · vagues ${S.cfg.vague}". Rangée dans l'historique.</p>` : ''}
+    ${S.done ? `<p class="note">${fmtDate(S.endedAt)} · ${enRepos() ? `repos ${S.cfg.repos}" individuel` : `départ ${fmtCycle(S.cfg.cycle)}`} · vagues ${S.cfg.vague}". Rangée dans l'historique.</p>` : ''}
+    ${enRepos() ? `<p class="note">Sous chaque temps : le 50, puis le repos réel pris avant la rép. (⏸ = retenu par le coach). « — » : rép. pas prévue pour lui (s'arrête après un bloc).</p>` : ''}
     ${(S.absents || []).length ? `<p class="note">Absents (non envoyés au Sheet) : ${S.absents.map(id => esc(S.names[id])).join(', ')}</p>` : ''}
     <p class="note">Touche une case pour corriger un temps. « manqué » : case vide, aucun temps inventé.</p>
     <div class="tablewrap"><table>
