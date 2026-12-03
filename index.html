@@ -172,6 +172,17 @@ details.essai > * + * { margin-top: 12px; }
 .sq.bq { flex-shrink: 0; max-height: none; width: max(var(--sq), 40px); height: max(var(--sq), 40px); background: var(--ink); color: var(--surface); border: 2px solid var(--surface); font-size: calc(var(--sq) * .5); }
 .sq.bq.lance { background: var(--start); color: var(--start-ink); border-color: var(--start); width: max(calc(var(--sq) * 1.3), 48px); height: max(calc(var(--sq) * 1.3), 48px); font-size: max(calc(var(--sq) * .8), 26px); }
 .tile.wait.bloque { border-style: dotted; border-width: 3px; }
+/* v38 (retour iPad du 03/12), repos individuel : prénom seul et plus gros, jamais coupé (la pastille de rép. passe sous le temps) ;
+   dans l'eau, le temps total qui défile est le gros chiffre (le rang passe en petit) */
+.tile.rx .name { font-size: clamp(18px, min(24cqh, 17cqw), 34px); line-height: 1.15; }
+.tile .name .nm { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile.rx .cdrow { padding-right: calc(var(--sq) + 6px); flex-wrap: wrap; row-gap: 4px; }
+.tile .spl { font-family: var(--font-display); font-weight: 700; font-size: clamp(12px, min(15cqh, 11cqw), 22px); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(var(--sq) + 6px); }
+.tile .spl:empty { display: none; }
+.tile.swim .spl { color: var(--lane); }
+.tile.rx .cdrow .repn { font-family: var(--font-display); font-weight: 700; font-size: clamp(13px, min(14cqh, 10cqw), 20px); line-height: 1.3; margin-right: 0; }
+.tile.rx.swim:not(.next) .time { color: var(--ink); }
+.tile.rx.swim .time { font-size: clamp(16px, min(32cqh, 17cqw), 44px); }
 .tile.groupe, .tile.depasse { outline: 4px dashed var(--warn); outline-offset: -8px; }
 
 .nage-keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
@@ -316,7 +327,7 @@ td.nf { color: var(--muted); font-style: italic; }
 <div id="layer"></div>
 
 <script>
-const APP_VERSION = 'v37';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
+const APP_VERSION = 'v38';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
 const KEY = 'chrono-maquette-v1';            // v10 : une seule série en cours. Reprise au premier lancement de la v11, puis vidée.
 const KEY_LIVE = 'chrono-live-v2';           // toutes les séries ouvertes (prêtes ou en cours)
 const KEY_HIST = 'chrono-maquette-historique-v1';
@@ -459,6 +470,28 @@ function depFixe(id, r) { return decale(S.T0 - baseDe(id) + repOffset(r) + (S.or
 // À chaque arrivée, l'app note l'instant et le repos à venir (S.rx[id][r] = { a, rep } pour le départ de la rép. r) :
 // changer le repos ensuite ne touche que les arrivées suivantes, et un temps corrigé dans le récap ne déplace aucun départ.
 function enRepos(s = S) { return !!s && !!s.cfg && s.cfg.depart === 'repos'; }
+// v38 : tuiles fixes (chacun garde sa place : ordre de départ de la ligne) ou mouvantes (rangées dans l'ordre du prochain tap, v36).
+// Sans réglage (séries d'avant la v38, série d'essai) : mouvantes, comme la v36.
+function tuilesFixes(s = S) { return enRepos(s) && s.cfg.tuiles === 'fixes'; }
+function ordreFixe(l) {
+  const ids = S.lanes[l] || [], base = (S.laneOrder[l] || []).filter(id => ids.includes(id));
+  return base.concat(ids.filter(id => !base.includes(id)));
+}
+// v38 : prénom seul sur la tuile (initiale du nom si deux prénoms identiques dans la série)
+function nomTuile(id) {
+  const inf = S.info && S.info[id], pr = inf && String(inf.prenom || '').trim();
+  if (!pr) return S.names[id];
+  const memes = S.lanes.flat().filter(x => x !== id && S.info[x] && String(S.info[x].prenom || '').trim().toLowerCase() === pr.toLowerCase());
+  return memes.length && inf.nom ? `${pr} ${String(inf.nom).trim()[0].toUpperCase()}.` : pr;
+}
+// v38 : un prénom long rétrécit jusqu'à 18 px plutôt que d'être coupé
+function ajusterNoms(box) {
+  box.querySelectorAll('.tile.rx .name .nm').forEach(n => {
+    n.style.fontSize = '';
+    let f = parseFloat(getComputedStyle(n).fontSize);
+    while (n.scrollWidth > n.clientWidth + 1 && f > 18) { f -= 1; n.style.fontSize = f + 'px'; }
+  });
+}
 function blocsDe(s = S) { const b = s.cfg.blocs; return b && +b.m > 0 ? b : null; }
 function reposAvant(r) { const b = blocsDe(); return b && r % b.m === 0 ? +b.repos || 0 : +S.cfg.repos || 0; }
 function blocDe(r) { const b = blocsDe(); return b ? Math.floor(r / b.m) + 1 : null; }
@@ -1179,6 +1212,34 @@ function tap(id, t) {
   const el = tileOf(id); if (el) { el.classList.add('tapped'); setTimeout(() => el.classList.remove('tapped'), 600); }
   bip(1000, 0.07);
 }
+// v38 : « Annuler son dernier tap » (tap tombé sur le mauvais nageur) : retire son dernier passage, au 50 ou à l'arrivée ;
+// il est de nouveau dans l'eau sur la même rép. (départ inchangé, départ automatique annulé). Les autres nageurs ne bougent pas.
+function dernierPassage(id) {
+  if (S.T0 == null) return null;
+  const p = pending(id), now = Date.now();
+  if (p >= 0 && now >= dep(id, p) && S.splits && S.splits[id] && S.splits[id][p] != null) return { r: p, quoi: '50' };
+  let k = p < 0 ? S.res[id].length - 1 : p - 1;
+  while (k >= 0 && S.res[id][k] && S.res[id][k].st === 'sorti') k--;
+  const x = k >= 0 ? S.res[id][k] : null;
+  return x && x.st === 'ok' && !x.auto ? { r: k, quoi: 'arrivée' } : null;
+}
+function annulerDernierTap(id) {
+  const d = dernierPassage(id); if (!d) return null;
+  pushUndo(`${S.names[id]} : ${d.quoi} rép. ${d.r + 1} annulé`);
+  if (d.quoi === '50') { S.splits = Object.assign({}, S.splits); S.splits[id] = Object.assign([], S.splits[id]); delete S.splits[id][d.r]; }
+  else {
+    const x = S.res[id][d.r];
+    if (x.split != null) { S.splits = Object.assign({}, S.splits); S.splits[id] = Object.assign([], S.splits[id]); S.splits[id][d.r] = x.split; }
+    // tout ce qui suit cette rép. redevient « à nager » (rien n'a pu y être tapé : son départ venait du faux tap)
+    for (let r = d.r; r < S.res[id].length; r++) if (S.res[id][r] && S.res[id][r].st !== 'sorti') S.res[id][r] = null;
+    const net = o => { if (o && o[id]) { o = Object.assign({}, o); o[id] = Object.assign([], o[id]); for (let r = d.r + 1; r < nb(); r++) delete o[id][r]; } return o; };
+    S.rx = net(S.rx); S.lance = net(S.lance);
+    if (S.bloq && S.bloq[id] && S.bloq[id].r > d.r) { S.bloq = Object.assign({}, S.bloq); delete S.bloq[id]; }
+    if (S.splits && S.splits[id]) { S.splits = Object.assign({}, S.splits); S.splits[id] = S.splits[id].map((v, r) => (r > d.r ? undefined : v)); }
+  }
+  clearTimeout(rt().finish); rt().lastTap = Date.now(); save();
+  return d;
+}
 function flash(id) { const el = tileOf(id); if (!el) return; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
 function flashRefus(id) { flash(id); const el = tileOf(id); if (el) { el.classList.add('refus'); setTimeout(() => el.classList.remove('refus'), 700); } bip(300, 0.15); }
 // Temps le plus court accepté pour une arrivée : 60 % de son temps habituel (rép. précédente ou cible),
@@ -1652,6 +1713,7 @@ function renderHead(s) {
       <span class="b-clock num"></span><span class="b-rep num"></span><div class="spacer"></div>
       ${dptHtml(s)}
       <button class="btn" data-a="pause">⏸ Pause</button>
+      ${enRepos(s) ? `<button class="btn" data-a="tuiles">${tuilesFixes(s) ? '▦ Tuiles fixes' : '⇅ Tuiles mouvantes'}</button>` : ''}
       <button class="btn go" data-a="ranger" hidden>✓ Ranger</button>
       <button class="btn" data-a="recap">Récap</button>
       <button class="btn" data-a="ajuster">⚙ Ajuster</button>`;
@@ -1673,6 +1735,7 @@ function headAction(a) {
   else if (a === 'fixvag') corrigerVague();
   else if (a === 'couper') openCouper();
   else if (a === 'pause') (S.pause ? openReprise() : pauser());
+  else if (a === 'tuiles') { S.cfg.tuiles = tuilesFixes() ? 'mouvantes' : 'fixes'; r.lastTap = Date.now(); save(); renderHead(S); toast(tuilesFixes() ? 'Tuiles fixes : chacun garde sa place' : 'Tuiles mouvantes : rangées dans l\'ordre du prochain tap'); }
   else if (a === 'ranger') finishSeries(true);
   else if (a === 'recap') { view = 'recap'; render(); }
   else if (a === 'ajuster') openAjuster();
@@ -1929,7 +1992,7 @@ function buildGrid(only) {
     if (only && s !== only) return;
     const box = $('#lanes-' + s.uid); if (!box) return;
     Object.keys(tileEls).forEach(k => { if (k.startsWith(s.uid + '|')) delete tileEls[k]; });
-    withS(s, () => fillLanes(box));
+    withS(s, () => fillLanes(box)); ajusterNoms(box);
   });
   tick();
 }
@@ -1946,8 +2009,11 @@ function fillLanes(box) {
     lane.innerHTML = `<div class="lane-tag">${bout ? 'L' : ''}${laneLabel(l)}</div><div class="tiles" style="${bout ? 'grid-template-rows' : 'grid-template-columns'}: repeat(${Math.max(1, ids.length)}, minmax(0, 1fr))"></div>`;
     const tiles = lane.querySelector('.tiles');
     ids.forEach(id => {
-      const el = document.createElement('div'); el.className = 'tile';
-      el.innerHTML = `<div class="name"><span class="repn" hidden></span>${esc(S.names[id])}</div><div class="time num"></div>${enRepos() ? '<div class="cdrow"><div class="cd num" hidden></div><div class="sq bq" data-sq="bq" hidden></div></div>' : '<div class="cd num" hidden></div>'}<div class="meta num"></div><div class="sqs"><div class="sq nage" data-sq="nage"></div><div class="sq cbq off" data-sq="cb">CB</div></div>`;
+      const el = document.createElement('div'); el.className = 'tile' + (enRepos() ? ' rx' : '');
+      el.innerHTML = enRepos()
+        ? `<div class="name"><span class="nm">${esc(nomTuile(id))}</span></div><div class="time num"></div><div class="spl num"></div><div class="cdrow"><span class="repn" hidden></span><div class="cd num" hidden></div><div class="sq bq" data-sq="bq" hidden></div></div>`
+        : `<div class="name"><span class="repn" hidden></span>${esc(S.names[id])}</div><div class="time num"></div><div class="cd num" hidden></div>`;
+      el.innerHTML += `<div class="meta num"></div><div class="sqs"><div class="sq nage" data-sq="nage"></div><div class="sq cbq off" data-sq="cb">CB</div></div>`;
       bindPress(el, id); tiles.appendChild(el); tileEls[S.uid + '|' + id] = el;
     });
     box.appendChild(lane);
@@ -2026,7 +2092,12 @@ function tickSerie(now) {
     if (rg) rg.hidden = !finished;
   }
   // v36, repos individuel : les tuiles se rangent dans l'ordre du prochain tap attendu (1 s après un tap, jamais doigt posé).
-  if (enRepos() && S.T0 != null && !presses.size && now - (r.lastTap || 0) >= DISPLAY_DELAY_MS) {
+  // v38 : tuiles fixes → chacun garde sa place (ordre de départ), quoi qu'il arrive.
+  if (tuilesFixes() && !presses.size) {
+    const o = S.lanes.map((_, l) => ordreFixe(l));
+    if (o.some((x, l) => (r.display[l] || []).join() !== x.join())) { r.display = o; buildGrid(S); return true; }
+  }
+  else if (enRepos() && S.T0 != null && !presses.size && now - (r.lastTap || 0) >= DISPLAY_DELAY_MS) {
     const o = S.lanes.map((_, l) => ordreLigne(l));
     if (o.some((x, l) => (r.display[l] || []).join() !== x.join())) { r.display = o; buildGrid(S); return true; }
   }
@@ -2048,16 +2119,18 @@ function tickSerie(now) {
       const rc = 'repn' + ((p + 1) % 2 ? '' : ' b') + (dansLeau ? '' : ' out'), rt_ = montre ? String(p + 1) : '';
       if (rn.className !== rc) rn.className = rc;
       if (rn.textContent !== rt_) rn.textContent = rt_;
-      rn.hidden = !montre;
+      rn.hidden = !montre || (enRepos() && !dansLeau); // v38 : au repos, la rangée est au décompte et à ⏸ (« rép. x / n » reste écrit dessous)
     }
     const last = r.slice().reverse().find(x => x && x.st === 'ok');
     const autoMiss = r.some(x => x && x.auto);
     // Une forme par information (retour terrain du 10/11) : dans l'eau = tuile blanche et temps qui défile ;
     // au mur = tuile foncée, temps nagé en gros ; décompte = pastille « ⏱ 12" » toujours au même endroit ; 3 dernières s = rouge.
-    let cls = 'tile', time = '', meta = '', cd = '';
+    let cls = 'tile', time = '', meta = '', cd = '', spl = '';
     const cible = cibleDe(id), premier = S.cfg.repere === 'premier' && S.res[id].find(x => x && x.st === 'ok');
+    // v38 : 50 et 2e 50 de la rép. qu'il vient de nager (arrivée − passage au 50)
+    const deux50 = x => (x && x.st === 'ok' && x.split != null ? `${fmt(x.split, 1)} + ${fmt(x.t - x.split, 1)}` : ''); // 1er 50 + 2e 50
     const ecart = x => (x && x === premier ? 'repère · ' : cible && x ? `cible ${fmtEcart(x.t - cible)}${x.split != null && cibleSplit(id) ? ` (50 ${fmtEcart(x.split - cibleSplit(id))})` : ''} · ` : '');
-    if (p < 0) { cls += ' done'; time = last ? fmt(last.t) : 'Fini'; meta = ecart(last) + 'série finie'; }
+    if (p < 0) { cls += ' done'; time = last ? fmt(last.t) : 'Fini'; spl = deux50(last); meta = ecart(last) + 'série finie'; }
     else if (S.T0 == null) { cls += ' wait'; time = `${S.order[id][p]}ᵉ départ`; meta = (cible ? `cible ${fmt(cible, 1)} · ` : '') + `rép. ${p + 1} / ${nb()}`; }
     else {
       const d = dep(id, p);
@@ -2076,7 +2149,7 @@ function tickSerie(now) {
         else {
           cd = `${fige ? '⏸' : '⏱'} ${reste}"${sig[id] === 'groupe' ? ' · groupé' : ''}`;
           // Au mur : le temps nagé en gros, et dessous l'écart à sa cible (plus besoin de calculer de tête)
-          if (prev && prev.st === 'ok') { cls += ' rest'; time = fmt(prev.t); meta = (cible ? ecart(prev) : 'au mur · ') + `rép. ${p + 1} / ${nb()}`; }
+          if (prev && prev.st === 'ok') { cls += ' rest'; time = fmt(prev.t); spl = deux50(prev); meta = (cible ? ecart(prev) : 'au mur · ') + `rép. ${p + 1} / ${nb()}`; }
           else time = p === 0 ? 'au départ' : 'au mur';
         }
       }
@@ -2089,6 +2162,12 @@ function tickSerie(now) {
         // v36 : passage au 50 pris → son temps et l'écart à son repère, à la place du chrono qui défile
         const sp = splitDe(id, p), cs = cibleSplit(id);
         if (sp != null) meta = `50 : ${fmt(sp, 1)}${cs && p > 0 ? ` (${fmtEcart(sp - cs)})` : ''} · rép. ${p + 1} / ${nb()}`;
+        // v38 (repos individuel) : le temps total qui défile en gros, même après le 50 ; le rang passe en petit
+        if (enRepos()) {
+          time = fmt((now - d) / 1000, 1);
+          meta = `${k === 1 ? 'prochain' : `${k}ᵉ au mur`} · rép. ${p + 1} / ${nb()}`;
+          if (sp != null) spl = `50 : ${fmt(sp, 1)}${cs && p > 0 ? ` (${fmtEcart(sp - cs)})` : ''}`;
+        }
         if (sig[id] === 'depasse') { cls += ' depasse'; meta = '≈ dépassement · ' + meta; }
         if (now >= prochainTap(id) - HOT_BEFORE_MS) cls += ' hot';
       }
@@ -2117,9 +2196,11 @@ function tickSerie(now) {
     if (el.classList.contains('pressing')) cls += ' pressing';
     if (el.classList.contains('tapped')) cls += ' tapped';
     if (el.classList.contains('refus')) cls += ' refus';
+    if (enRepos()) cls += ' rx';
     if (el.className !== cls) el.className = cls;
     el.querySelector('.time').textContent = time;
     el.querySelector('.meta').textContent = meta;
+    const sple = el.querySelector('.spl'); if (sple && sple.textContent !== spl) sple.textContent = spl;
     const cde = el.querySelector('.cd');
     if (cde) { if (cde.textContent !== cd) cde.textContent = cd; cde.hidden = !cd; }
     let b = el.querySelector('.badge');
@@ -2146,6 +2227,7 @@ function openMenu(id) {
       <button class="btn" id="m-nf">Non faite (rép. ${p + 1})</button>
     </div>
     <button class="btn danger" id="m-out">Sort de l'eau (rép. ${p + 1} à ${nb()} non faites)</button>
+    ${enRepos() && dernierPassage(id) ? `<button class="btn" id="m-annultap">Annuler son dernier tap (${dernierPassage(id).quoi === '50' ? 'au 50' : 'arrivée'}, rép. ${dernierPassage(id).r + 1})</button>` : ''}
     ${enRepos() && bloque(id) ? '<button class="btn go" id="m-lance">▶ Le lancer maintenant</button>' : enRepos() && p >= 1 && isFinite(dep(id, p)) && dep(id, p) > Date.now() ? '<button class="btn" id="m-bloq">⏸ Retenir son départ</button>' : ''}` : '<p class="note">Série terminée pour ce nageur.</p>'}
     ${lastOk >= 0 ? `<button class="btn" id="m-cb">Coups de bras (rép. ${lastOk + 1})</button>` : ''}
     <button class="btn" id="m-nage">Nage : ${lettreNage(nageDe(id, repCourante(id)))} · changer…</button>
@@ -2170,6 +2252,7 @@ function openMenu(id) {
     armed($('#m-out'), "Confirmer : sort de l'eau", () => { withdraw(id); closeLayer(); buildGrid(); toast(`${S.names[id]} sorti de l'eau · les autres gardent leur vague`); });
     $('#m-miss').onclick = () => { markPending(id, 'manque'); closeLayer(); buildGrid(); };
     if ($('#m-lance')) $('#m-lance').onclick = () => { tapCarre(id, 'bq'); closeLayer(); };
+    if ($('#m-annultap')) $('#m-annultap').onclick = () => { const d = annulerDernierTap(id); closeLayer(); buildGrid(); if (d) toast(`${S.names[id]} : ${d.quoi === '50' ? 'passage au 50' : 'arrivée'} de la rép. ${d.r + 1} retiré · il nage · ↶ Annuler pour revenir`); };
     if ($('#m-bloq')) $('#m-bloq').onclick = () => { tapCarre(id, 'bq'); closeLayer(); };
     $('#m-nf').onclick = () => { markPending(id, 'non_faite'); closeLayer(); buildGrid(); };
   }
@@ -2280,7 +2363,7 @@ function renderRecap() {
       if (x.st === 'sorti') return `<td class="cell nf">—</td>`;
       if (x.st === 'manque') return `<td class="cell manque" ${attrs}>manqué${cb}</td>`;
       if (x.st === 'non_faite') return `<td class="cell nf" ${attrs}>non faite${cb}</td>`;
-      const plus = (x.split != null ? `<div class="cbline num">50 : ${fmt(x.split)}</div>` : '') + (x.repos != null ? `<div class="cbline num">r ${Math.round(x.repos)}"${x.bloque ? ' ⏸' : ''}</div>` : '');
+      const plus = (x.split != null ? `<div class="cbline num">50 : ${fmt(x.split)}</div>${x.st === 'ok' && x.t != null ? `<div class="cbline num">2e : ${fmt(x.t - x.split)}</div>` : ''}` : '') + (x.repos != null ? `<div class="cbline num">r ${Math.round(x.repos)}"${x.bloque ? ' ⏸' : ''}</div>` : '');
       return `<td class="cell ${missing ? 'cb-missing' : ''}" ${attrs}>${fmt(x.t)}${plus}${cb}</td>`;
     }).join('')}<td><b>${fmt(avg)}</b>${cbAvgHtml(id)}</td>
       <td class="cell rpe-cell" data-rpe="${id}">${rpeOf(id) != null ? `<b>${rpeOf(id)}</b>` : '<span class="todo">à noter</span>'}</td></tr>`;
@@ -2342,7 +2425,7 @@ function ouvrirNouvelle() {
   const groupes = [...new Set(((PLAN && PLAN.nageurs) || []).filter(actifN).map(n => String(n.groupe)))].sort();
   // v37 : mode de départ, repos, blocs, split du 50, repère, pap 50 P / 50 C (défauts = série de la v35, départ fixe)
   NV = { c: Object.assign({ distance: 100, nbRep: 8, cycle: 100, vague: 10, bassin: 25, nage: 'NL', code: '', cb: '1;4;8', lignes: 2,
-    depart: 'fixe', repos: 20, blocs: 1, rblocs: 60, split: '', splitr: '', papPC: false }, c), place: {}, seq: [], sortApres: {}, trie: false };
+    depart: 'fixe', repos: 20, blocs: 1, rblocs: 60, split: '', splitr: '', papPC: false, tuiles: 'fixes' }, c), place: {}, seq: [], sortApres: {}, trie: false };
   if (!groupes.includes(NV.c.groupe)) NV.c.groupe = groupes[0] || '';
   retourNouv = view === 'chrono' ? 'chrono' : 'setup'; view = 'nouvelle'; render();
 }
@@ -2427,7 +2510,8 @@ function renderNouvelle() {
     <div class="form">
       <div class="field"><label for="nv-groupe">Groupe</label><select id="nv-groupe">${groupes.map(g => `<option ${g === c.groupe ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
       <div class="field"><label for="nv-depart">Départ</label><select id="nv-depart"><option value="fixe" ${!rep ? 'selected' : ''}>Fixe (cycle)</option><option value="repos" ${rep ? 'selected' : ''}>Repos individuel</option></select></div>
-      ${rep ? `<div class="field"><label for="nv-repos">Repos après son arrivée</label><input id="nv-repos" type="text" inputmode="decimal" value="${fmtCycle(+c.repos || 0)}"></div>
+      ${rep ? `<div class="field"><label for="nv-tuiles">Tuiles</label><select id="nv-tuiles">${[['fixes', 'Fixes (chacun sa place)'], ['mouvantes', 'Mouvantes (ordre du tap)']].map(([v, t]) => `<option value="${v}" ${v === (c.tuiles || 'fixes') ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label for="nv-repos">Repos après son arrivée</label><input id="nv-repos" type="text" inputmode="decimal" value="${fmtCycle(+c.repos || 0)}"></div>
       <div class="field"><label for="nv-blocs">Blocs</label><select id="nv-blocs">${[1, 2, 3, 4, 5, 6].map(v => `<option ${v == B ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       ${B > 1 ? `<div class="field"><label for="nv-rblocs">Repos entre les blocs</label><input id="nv-rblocs" type="text" inputmode="decimal" value="${fmtCycle(+c.rblocs || 0)}"></div>` : ''}`
       : `<div class="field"><label for="nv-cyc">Départ (cycle)</label><input id="nv-cyc" type="text" inputmode="decimal" value="${fmtCycle(c.cycle)}"></div>`}
@@ -2459,7 +2543,7 @@ function renderNouvelle() {
   champ('#nv-groupe', 'groupe', String); champ('#nv-nage', 'nage', String); champ('#nv-type', 'code', String); champ('#nv-cb', 'cb', String);
   champ('#nv-dist', 'distance', v => parseInt(v, 10) || 100); champ('#nv-rep', 'nbRep', v => Math.max(1, Math.min(30, parseInt(v, 10) || 1)));
   champ('#nv-vag', 'vague', Number); champ('#nv-pool', 'bassin', Number); champ('#nv-lignes', 'lignes', Number);
-  champ('#nv-depart', 'depart', String); champ('#nv-blocs', 'blocs', Number); champ('#nv-split', 'split', String); champ('#nv-splitr', 'splitr', String);
+  champ('#nv-depart', 'depart', String); champ('#nv-blocs', 'blocs', Number); champ('#nv-split', 'split', String); champ('#nv-splitr', 'splitr', String); champ('#nv-tuiles', 'tuiles', String);
   const temps = (sel, k, mini) => { if (!$(sel)) return; $(sel).onchange = () => { const v = parseTime($(sel).value); if (v != null && v >= mini) c[k] = v; else toast('Temps illisible : écris par exemple 0:20 ou 1:40'); }; };
   temps('#nv-cyc', 'cycle', 1); temps('#nv-repos', 'repos', 0); temps('#nv-rblocs', 'rblocs', 0);
   if ($('#nv-pappc')) $('#nv-pappc').onchange = () => { c.papPC = $('#nv-pappc').checked; renderNouvelle(); };
@@ -2526,7 +2610,7 @@ function creerNouvelle() {
   };
   // v37 : réglages du repos individuel, des blocs et du split (v36), seulement s'ils servent : une série à départ fixe reste celle de la v35
   if (c.nage === 'spe') { cfg.spe = true; if (c.papPC) cfg.papPC = true; }
-  if (rep) { cfg.depart = 'repos'; cfg.repos = +c.repos || 0; }
+  if (rep) { cfg.depart = 'repos'; cfg.repos = +c.repos || 0; cfg.tuiles = c.tuiles === 'mouvantes' ? 'mouvantes' : 'fixes'; }
   if (B > 1) cfg.blocs = { n: B, m: c.nbRep, repos: +c.rblocs || 0 };
   if (c.split === 'toutes') cfg.split50 = 'toutes';
   else if (c.split === 'choix') { const r = [...new Set(String(c.splitr || '').split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= nbRep))].sort((a, b) => a - b); if (r.length) cfg.split50 = r; }
