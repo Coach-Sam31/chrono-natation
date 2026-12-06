@@ -259,7 +259,7 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 <div id="ns" hidden></div>
 
 <script>
-const APP_VERSION = 'v39';
+const APP_VERSION = 'v40';
 const KEY_COURSES = 'chrono-courses';   // { ouvertes: [course], hist: [course], prefs: { vue } } — à part des séries d'entraînement
 const KEY_PLAN = 'chrono-plan';         // lecture seule : nageurs chargés par l'entraînement
 const KEY_SON = 'chrono-son';           // lecture seule : son réglé dans l'entraînement
@@ -495,7 +495,9 @@ const rappelCB = n => n === 'NL' || n === 'Dos' ? 'chaque bras' : 'le cycle';
 const prenom = s => s.prenom || s.nom;
 const nomComplet = s => s.prenom ? `${s.prenom} ${s.nom}` : s.nom;
 const coulTxt = v => v == null ? '' : String(v).replace('-', '−');
-function nomCourse(c) { return `${c.distance} ${c.nage}${c.sexe ? ' ' + (SEXE[c.sexe] || '') : ''}${c.tour && c.tour !== 'Séries' ? ' · ' + c.tour : ''} · ${c.bassin} m${c.serie ? ' · série ' + c.serie : ''}`; }
+// v40 : « Séries 10 ans » s'affiche « 10 ans » (la catégorie d'âge), « Finale A » reste « Finale A »
+const nomTour = t => t && t !== 'Séries' ? String(t).replace(/^s[ée]ries?\s+/i, '') : '';
+function nomCourse(c) { return `${c.distance} ${c.nage}${c.sexe ? ' ' + (SEXE[c.sexe] || '') : ''}${nomTour(c.tour) ? ' · ' + nomTour(c.tour) : ''} · ${c.bassin} m${c.serie ? ' · série ' + c.serie : ''}`; }
 const fini = (c, s) => s.murs.length >= nbP(c, s);
 const enCourse = (c, s) => !fini(c, s) && s.statut !== 'abandon';
 const toutFini = c => c.nageurs.every(s => !enCourse(c, s));
@@ -770,11 +772,19 @@ function rouvrir(c) {
 // Une course du programme = épreuve + tour + série ; elle ne garde que les nageurs suivis (tes groupes), rangés par couloir.
 const SEXE = { F: 'D', M: 'M', X: 'mixte' };
 const keyCourse = l => [l.id_compet, l.num_epreuve ? 'E' + l.num_epreuve : `${l.distance}${l.nage}${l.sexe}`, l.tour && l.tour !== 'Séries' ? l.tour.replace(/\s+/g, '') : '', 'S' + l.serie].filter(Boolean).join('-');
-const keyChoix = l => [l.nageur_liveffn, l.distance, l.nage, l.sexe, l.tour].join('|');   // garde « suivre » d'un chargement à l'autre
+const keyChoix = l => [l.nageur_liveffn, l.distance, l.nage, l.sexe, normTour(l.tour)].join('|');   // garde « suivre » d'un chargement à l'autre
 function coursesProgramme() {
   const P = DB.prog; if (!P) return [];
   const par = {};
   P.lignes.forEach(l => { const k = keyCourse(l); (par[k] = par[k] || { id: k, lignes: [] }).lignes.push(l); });
+  // v40 (règle 21) : jamais deux heures de passage dans une course. Compétition découpée par catégorie d'âge lue avec un ancien
+  // script (pas de « Séries 10 ans ») : « 50 Dos M série 1 » de 9h30 et de 16h07 deviennent deux courses (id + « -H0930 »…).
+  Object.keys(par).forEach(k => {
+    const heures = [...new Set(par[k].lignes.map(l => l.heure || ''))];
+    if (heures.length < 2) return;
+    heures.forEach(h => { const id = k + '-H' + h.replace(':', ''); par[id] = { id, lignes: par[k].lignes.filter(l => (l.heure || '') === h) }; });
+    delete par[k];
+  });
   const series = Object.values(par).map(g => {
     const l = g.lignes[0];
     return Object.assign(g, { id_compet: String(l.id_compet), date: l.date, heure: l.heure, jour: l.jour, distance: Number(l.distance), nage: l.nage, sexe: l.sexe, tour: l.tour,
@@ -795,7 +805,8 @@ function coursesProgramme() {
 // v26 (retour du 22/11 : liveFFN avait recomposé des séries ; après rechargement, les courses nagées réapparaissaient
 // « à venir »). Une course est reliée au programme par la COMPÉTITION + l'ÉPREUVE (distance, nage, sexe, tour) + le NAGEUR,
 // jamais par le n° de série ni par l'heure : si liveFFN change la série ou le couloir, la course nagée reste nagée.
-const normTour = t => t && t !== 'Séries' ? String(t).replace(/\s+/g, ' ').trim() : 'Séries';
+// v40 : « Séries 10 ans » (compétition par catégorie d'âge) reste une série : un nageur n'a qu'une catégorie par épreuve.
+const normTour = t => t && t !== 'Séries' && !/^s[ée]ries?\b/i.test(String(t).trim()) ? String(t).replace(/\s+/g, ' ').trim() : 'Séries';
 const cleEpC = c => [String(c.idCompet), Number(c.distance), c.nage, c.sexe || '', normTour(c.tour)].join('|');
 const cleEpG = g => [String(g.id_compet ?? g.lignes[0].id_compet), Number(g.distance), g.nage, g.sexe || '', normTour(g.tour)].join('|');
 const normNom = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
@@ -846,7 +857,7 @@ function quiProg(g, e, avecEng) {
   return [...g.suivis.map(l => forfaitDe(cleEpG(g), l) ? `${esc(l.prenom || l.nageur)} forfait` : `C${l.couloir} ${esc(l.prenom || l.nageur)}${avecEng && l.engagement_s ? ' ' + fmt(l.engagement_s) : ''}`),
     ...(g.disparus || []).map(l => `${esc(l.prenom || l.nageur)} forfait ?`)].join(' · ');
 }
-const nomEpreuve = g => `${g.distance} ${g.nage} ${SEXE[g.sexe] || ''}`.trim() + (g.tour && g.tour !== 'Séries' ? ' · ' + g.tour : '');
+const nomEpreuve = g => `${g.distance} ${g.nage} ${SEXE[g.sexe] || ''}`.trim() + (nomTour(g.tour) ? ' · ' + nomTour(g.tour) : '');
 async function chargerProgramme(lien) {
   lien = String(lien || '').trim();
   if (!lien) { toast('Colle le lien liveFFN de la compétition (ou son numéro)'); return; }
