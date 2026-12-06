@@ -174,15 +174,29 @@ details.essai > * + * { margin-top: 12px; }
 .tile.wait.bloque { border-style: dotted; border-width: 3px; }
 /* v38 (retour iPad du 03/12), repos individuel : prénom seul et plus gros, jamais coupé (la pastille de rép. passe sous le temps) ;
    dans l'eau, le temps total qui défile est le gros chiffre (le rang passe en petit) */
-.tile.rx .name { font-size: clamp(18px, min(24cqh, 17cqw), 34px); line-height: 1.15; }
+.tile.rx > div { flex-shrink: 0; }
+.tile.rx.wait.go .time { font-size: calc(clamp(20px, min(40cqh, 22cqw), 60px) * var(--k, 1)); }
+.tile.rx .cd { font-size: calc(clamp(14px, min(20cqh, 14cqw), 30px) * var(--k, 1)); }
+.tile.rx .sq.bq { width: max(calc(var(--sq) * var(--k, 1)), 40px); height: max(calc(var(--sq) * var(--k, 1)), 40px); }
+.tile.rx .sq.bq.lance { width: max(calc(var(--sq) * 1.3 * var(--k, 1)), 44px); height: max(calc(var(--sq) * 1.3 * var(--k, 1)), 44px); } /* v39 : rien ne s'écrase ; si ça ne tient pas, les textes rétrécissent (ajusterTuile) */
+.tile.rx .name { font-size: calc(clamp(18px, min(24cqh, 17cqw), 34px) * var(--k, 1)); line-height: 1.15; }
 .tile .name .nm { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile.rx .cdrow { padding-right: calc(var(--sq) + 6px); flex-wrap: wrap; row-gap: 4px; }
-.tile .spl { font-family: var(--font-display); font-weight: 700; font-size: clamp(12px, min(15cqh, 11cqw), 22px); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(var(--sq) + 6px); }
+.tile .spl { font-family: var(--font-display); font-weight: 700; font-size: calc(clamp(12px, min(15cqh, 11cqw), 22px) * var(--k, 1)); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(var(--sq) + 6px); }
 .tile .spl:empty { display: none; }
 .tile.swim .spl { color: var(--lane); }
 .tile.rx .cdrow .repn { font-family: var(--font-display); font-weight: 700; font-size: clamp(13px, min(14cqh, 10cqw), 20px); line-height: 1.3; margin-right: 0; }
 .tile.rx.swim:not(.next) .time { color: var(--ink); }
-.tile.rx.swim .time { font-size: clamp(16px, min(32cqh, 17cqw), 44px); }
+.tile.rx .time, .tile.rx.swim .time, .tile.rx.wait.rest .time { font-size: calc(clamp(16px, min(32cqh, 17cqw), 44px) * var(--k, 1)); }
+.tile.rx .meta { font-size: calc(clamp(9px, min(13cqh, 9cqw), 14px) * var(--k, 1)); }
+/* v39 : tuile plate (plus de 2,5 fois plus large que haute, vue du bout en paysage) : deux colonnes — prénom, temps et 50 à gauche ; décompte, ⏸ / ▶ et rang à droite */
+.tile.rx.plat { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 8px; align-content: space-between; }
+.tile.rx.plat .name, .tile.rx.plat .time, .tile.rx.plat .spl { min-width: 0; }
+.tile.rx.plat .name { grid-column: 1; grid-row: 1; padding-right: 0; font-size: calc(clamp(16px, min(20cqh, 12cqw), 30px) * var(--k, 1)); }
+.tile.rx.plat .time { grid-column: 1; grid-row: 2; padding-right: 0; font-size: calc(clamp(16px, min(28cqh, 14cqw), 40px) * var(--k, 1)); }
+.tile.rx.plat .spl { grid-column: 1; grid-row: 3; padding-right: 0; font-size: calc(clamp(11px, min(14cqh, 8cqw), 18px) * var(--k, 1)); }
+.tile.rx.plat .cdrow { grid-column: 2; grid-row: 1 / 3; align-self: center; flex-wrap: nowrap; }
+.tile.rx.plat .meta { grid-column: 2; grid-row: 3; text-align: right; align-self: end; }
 .tile.groupe, .tile.depasse { outline: 4px dashed var(--warn); outline-offset: -8px; }
 
 .nage-keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
@@ -327,7 +341,7 @@ td.nf { color: var(--muted); font-style: italic; }
 <div id="layer"></div>
 
 <script>
-const APP_VERSION = 'v38';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
+const APP_VERSION = 'v39';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
 const KEY = 'chrono-maquette-v1';            // v10 : une seule série en cours. Reprise au premier lancement de la v11, puis vidée.
 const KEY_LIVE = 'chrono-live-v2';           // toutes les séries ouvertes (prêtes ou en cours)
 const KEY_HIST = 'chrono-maquette-historique-v1';
@@ -484,8 +498,29 @@ function nomTuile(id) {
   const memes = S.lanes.flat().filter(x => x !== id && S.info[x] && String(S.info[x].prenom || '').trim().toLowerCase() === pr.toLowerCase());
   return memes.length && inf.nom ? `${pr} ${String(inf.nom).trim()[0].toUpperCase()}.` : pr;
 }
+// v39 : un petit texte de tuile rétrécit (jusqu'à `mini` px) plutôt que d'être coupé
+function ajusterTexte(n, mini) {
+  n.style.fontSize = '';
+  if (!n.textContent || !n.offsetParent) return;
+  let f = parseFloat(getComputedStyle(n).fontSize);
+  while (n.scrollWidth > n.clientWidth + 1 && f > mini) { f -= 0.5; n.style.fontSize = f + 'px'; }
+}
 // v38 : un prénom long rétrécit jusqu'à 18 px plutôt que d'être coupé
+// v39 : tuile en repos individuel — deux colonnes si elle est plate ; textes un peu plus petits si le contenu dépasse en bas
+// La réduction (--k) vaut pour toutes les tuiles de la série (même taille de texte partout) : la plus forte dont une tuile a besoin
+// dans son état du moment ; recalculée à chaque changement d'état, elle peut remonter.
+function ajusterTuile(el, sansMin) {
+  const r = el.getBoundingClientRect(), plat = r.width > 2.5 * r.height, box = el.closest('.lanes');
+  el.dataset.plat = plat ? '1' : ''; el.classList.toggle('plat', plat);
+  let k = 1; el.style.setProperty('--k', k);
+  while (el.scrollHeight > el.clientHeight + 1 && k > 0.5) { k = Math.round((k - 0.05) * 100) / 100; el.style.setProperty('--k', k); }
+  el.style.removeProperty('--k'); el.dataset.k = k;
+  if (box && !sansMin) box.style.setProperty('--k', Math.min(...[...box.querySelectorAll('.tile.rx')].map(t => +t.dataset.k || 1)));
+}
 function ajusterNoms(box) {
+  const ts = [...box.querySelectorAll('.tile.rx')];
+  ts.forEach(t => ajusterTuile(t, true));
+  if (ts.length) box.style.setProperty('--k', Math.min(...ts.map(t => +t.dataset.k || 1)));
   box.querySelectorAll('.tile.rx .name .nm').forEach(n => {
     n.style.fontSize = '';
     let f = parseFloat(getComputedStyle(n).fontSize);
@@ -2173,6 +2208,18 @@ function tickSerie(now) {
       }
     }
     if (S.T0 != null && cbTarget(id) != null) { cls += ' cb'; meta = 'CB à noter' + (meta ? ' · ' + meta : ''); }
+    // v39 (retour iPad du 04/12) : en repos individuel, la petite ligne du bas tient en quelques mots (elle était coupée)
+    if (enRepos() && S.T0 != null) {
+      const rp = `${p + 1}/${nb()}`, prev = p > 0 ? r[p - 1] : null;
+      if (p < 0) meta = 'série finie';
+      else if (cls.includes(' swim')) meta = sig[id] === 'depasse' ? '≈ dépassement' : (rang[id] || 1) === 1 ? 'prochain' : `${rang[id]}ᵉ au mur`;
+      else if (cls.includes(' bloque')) meta = `touche ▶ · ${rp}`;
+      else {
+        const e = prev && prev.st === 'ok' ? (prev === premier ? 'repère' : cible ? fmtEcart(prev.t - cible) : '') : '';
+        meta = e ? `${e} · ${rp}` : `rép. ${rp}`;
+      }
+      if (cbTarget(id) != null) meta = 'CB à noter';
+    }
     // Petits carrés : lettre de la nage à venir, état des coups de bras de la dernière répétition nagée
     const sn = el.querySelector('.sq.nage'), sc = el.querySelector('.sq.cbq');
     if (sn && sc) {
@@ -2196,13 +2243,16 @@ function tickSerie(now) {
     if (el.classList.contains('pressing')) cls += ' pressing';
     if (el.classList.contains('tapped')) cls += ' tapped';
     if (el.classList.contains('refus')) cls += ' refus';
-    if (enRepos()) cls += ' rx';
+    if (enRepos()) cls += ' rx' + (el.dataset.plat ? ' plat' : '');
+    const forme = enRepos() && (el.className !== cls || !!el.querySelector('.spl').textContent !== !!spl || !!el.querySelector('.cd').textContent !== !!cd);
     if (el.className !== cls) el.className = cls;
     el.querySelector('.time').textContent = time;
-    el.querySelector('.meta').textContent = meta;
-    const sple = el.querySelector('.spl'); if (sple && sple.textContent !== spl) sple.textContent = spl;
+    const mte = el.querySelector('.meta');
+    if (mte.textContent !== meta) { mte.textContent = meta; if (enRepos()) ajusterTexte(mte, 9); }
+    const sple = el.querySelector('.spl'); if (sple && sple.textContent !== spl) { sple.textContent = spl; ajusterTexte(sple, 11); }
     const cde = el.querySelector('.cd');
     if (cde) { if (cde.textContent !== cd) cde.textContent = cd; cde.hidden = !cd; }
+    if (forme) ajusterTuile(el);
     let b = el.querySelector('.badge');
     if (autoMiss && !b) { b = document.createElement('div'); b.className = 'badge'; b.textContent = 'manqué'; el.appendChild(b); }
     if (!autoMiss && b) b.remove();
