@@ -105,6 +105,33 @@ button { cursor: pointer; touch-action: manipulation; }
 details.essai { border: 2px dashed var(--line); border-radius: 10px; padding: 10px 14px; }
 details.essai summary { font-family: var(--font-display); font-weight: 700; font-size: 22px; cursor: pointer; min-height: 40px; line-height: 40px; }
 details.essai > * + * { margin-top: 12px; }
+/* v41 : accueil simplifié, une ligne par série (groupe, contenu en gros, détails, pastille d'état, ↻ Refaire) */
+.acc-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.acc-top h1 { margin: 0; }
+.acc-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 14px 0 6px; }
+.acc-actions .btn.big { font-size: 21px; padding: 10px 12px; min-height: 64px; }
+.acc-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 22px 0 8px; }
+.acc-h h2 { margin: 0; }
+.acc-h span { color: var(--muted); font-size: 14px; }
+.lignes { display: flex; flex-direction: column; gap: 8px; }
+.ligne { display: flex; align-items: stretch; border: 2px solid var(--line); background: var(--surface); border-radius: 12px; overflow: hidden; }
+.ligne.e-avalider { border-left: 8px solid var(--hot); }
+.ligne.e-cours { border-left: 8px solid var(--cbq); }
+.ligne.e-prete { border-left: 8px solid var(--lane); }
+.ligne.e-prevue { border-style: dashed; }
+.l-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; background: none; border: 0; padding: 10px 12px; min-height: 64px; color: var(--ink); }
+.l-groupe { flex-shrink: 0; font-family: var(--font-display); font-weight: 700; font-size: 18px; border-radius: 8px; padding: 4px 8px; background: var(--wait); min-width: 44px; text-align: center; }
+.l-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.l-txt b { font-family: var(--font-display); font-size: 24px; letter-spacing: .02em; }
+.l-txt b i { font-style: normal; font-weight: 600; font-size: 18px; color: var(--muted); margin-left: 6px; }
+.l-txt small { color: var(--muted); font-size: 14px; }
+.l-etat { align-self: center; flex-shrink: 0; font-size: 14px; font-weight: 700; padding: 4px 10px; border-radius: 999px; margin-right: 10px; white-space: nowrap; color: var(--muted); }
+.l-etat.avalider { background: var(--hot); color: var(--hot-ink); }
+.l-etat.cours { background: var(--cbq); color: var(--cbq-ink); }
+.l-etat.prete { background: var(--lane); color: var(--lane-ink); }
+.l-etat.prevue { border: 2px solid var(--line); }
+.l-refaire { flex-shrink: 0; border: 0; border-left: 2px solid var(--line); background: var(--bg); font-weight: 700; font-size: 17px; padding: 0 14px; min-width: 108px; color: var(--ink); }
+.jour-t { font-weight: 700; color: var(--muted); text-transform: uppercase; font-size: 14px; letter-spacing: .05em; margin: 14px 0 6px; }
 .tag-essai { background: var(--warn); color: #fff; font-weight: 600; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; border-radius: 6px; padding: 4px 8px; }
 .tile {
   position: relative; border: 3px solid var(--line); background: var(--surface); border-radius: 12px;
@@ -341,7 +368,7 @@ td.nf { color: var(--muted); font-style: italic; }
 <div id="layer"></div>
 
 <script>
-const APP_VERSION = 'v40';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
+const APP_VERSION = 'v41';   // même numéro que course.html (un seul numéro pour toute l'app, depuis la v21)
 const KEY = 'chrono-maquette-v1';            // v10 : une seule série en cours. Reprise au premier lancement de la v11, puis vidée.
 const KEY_LIVE = 'chrono-live-v2';           // toutes les séries ouvertes (prêtes ou en cours)
 const KEY_HIST = 'chrono-maquette-historique-v1';
@@ -703,11 +730,98 @@ function seriesARefaire() {
   });
   return Object.values(par).sort((a, b) => b.last - a.last);
 }
-function boutonRefaire(x) {
-  const h = x.groupes[0], c = h.cfg, n = x.groupes.reduce((k, g) => k + g.lanes.flat().length, 0);
-  const ouverte = LIVE.find(s => s.cfg.idSerie === x.id);
-  return `<button class="hist-item refaire-item" data-ref="${esc(x.id)}"><b>${esc(c.groupe)} · ${esc(idCourt(h))} · ${c.nbRep} × ${c.distance} ${esc(nageResume(h))} · départ ${fmtCycle(c.cycle)} · ${n} nageur${n > 1 ? 's' : ''}</b>`
-    + `<span>${ouverte ? (started(ouverte) ? 'en cours' : 'ouverte au bassin') : `dernière fois ${fmtJour(x.last)} · ${x.passage} passage${x.passage > 1 ? 's' : ''}`}</span></button>`;
+// ---------- v41 : accueil simplifié (retour de Sam, 08/12 : « des séries partout… j'ai vraiment perdu du temps ») ----------
+// Une série = une ligne, une seule fois : son groupe, son contenu en gros, ses détails en petit, une pastille d'état, ↻ Refaire.
+// Une série = son identifiant (idSerie) : tous ses passages et groupes réunis, rangée au jour de son dernier passage.
+const hm = t => { const d = new Date(t); return d.getHours() + 'h' + String(d.getMinutes()).padStart(2, '0'); };
+const debutJour = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const ordinal = n => n === 1 ? '1ʳᵉ' : n + 'ᵉ';
+const nbNageurs = n => `${n} nageur${n > 1 ? 's' : ''}`;
+function contenuSerie(c, nage) { const b = c.blocs && +c.blocs.m > 0 ? c.blocs : null; return (b ? `${b.n} × (${b.m} × ${c.distance})` : `${c.nbRep} × ${c.distance}`) + (nage ? ' ' + nage : ''); }
+const rythmeSerie = c => c.depart === 'repos' ? `repos ${c.repos}"` : `départ ${fmtCycle(c.cycle)}`;
+const origineSerie = c => c.essai ? '' : c.creeeIci ? 'créée au bassin' : String(c.idSerie || '').replace(/^.*?-\d{8}-/, '');
+const ETATS = { avalider: 'à valider', aenvoyer: 'validée · à envoyer', cours: 'en cours', prete: 'prête au bassin', prevue: 'prévue', envoyee: 'envoyée ✓', essai: 'essai' };
+// open : « hist:uid » (son récap), « live:uid » (le bassin), « plan:id » (l'ouvrir au bassin), « ref:id » (la refaire)
+function ligneSerie({ id, groupe, txt, ryt, details, etat, open, ref }) {
+  return `<div class="ligne e-${etat}" data-serie="${esc(id)}"><button class="l-main" data-open="${esc(open)}"><span class="l-groupe">${esc(groupe)}</span>`
+    + `<span class="l-txt"><b>${esc(txt)}<i>${esc(ryt)}</i></b><small>${details.filter(Boolean).map(esc).join(' · ')}</small></span></button>`
+    + `<span class="l-etat ${etat}">${ETATS[etat]}</span>${ref ? `<button class="l-refaire refaire-item" data-ref="${esc(ref)}">↻ Refaire</button>` : ''}</div>`;
+}
+// Toutes les séries nagées : l'historique, plus les modèles gardés au-delà de 45 jours (v35). Une entrée par série.
+function seriesNagees() {
+  const par = {};
+  HIST.forEach(h => { const k = h.cfg.idSerie || 'u:' + h.uid; (par[k] = par[k] || { id: k, entrees: [], modele: false }).entrees.push(h); });
+  lireModeles().forEach(m => { const k = m.cfg && m.cfg.idSerie; if (k && !par[k]) par[k] = { id: k, entrees: [m], modele: true }; });
+  return Object.values(par).map(x => { x.entrees.sort((a, b) => (a.endedAt || 0) - (b.endedAt || 0)); x.dernier = x.entrees[x.entrees.length - 1]; return x; });
+}
+const auBassin = x => x.dernier.cfg.idSerie ? LIVE.filter(s => s.cfg.idSerie === x.dernier.cfg.idSerie) : [];
+const aValiderX = x => !x.modele && x.entrees.some(p => !p.cfg.essai && !p.sentAt && !p.validee);
+// Ligne d'une série nagée. plus : dans « + Série » au bassin, la toucher la refait.
+function ligneNagee(x, plus) {
+  const h = x.dernier, c = h.cfg, live = auBassin(x);
+  const jour = x.entrees.filter(p => debutJour(p.endedAt) === debutJour(h.endedAt));
+  const passe = jour.filter(p => (p.passage || 1) === (h.passage || 1));   // le dernier passage, tous ses groupes
+  const aVal = x.modele ? [] : x.entrees.filter(p => !p.cfg.essai && !p.sentAt && !p.validee);
+  const rpe = aVal.reduce((k, p) => k + withS(p, rpeMissing), 0);
+  const fois = new Set(jour.map(p => p.passage || 1)).size;
+  const quand = fois > 1 ? `${fois} fois : ${[...new Set(jour.map(p => hm(p.endedAt)))].join(', ')}` : `${(h.passage || 1) > 1 ? ordinal(h.passage) + ' fois, ' : ''}nagée à ${hm(h.endedAt)}`;
+  const etat = live.length ? (live.some(started) ? 'cours' : 'prete') : c.essai ? 'essai' : aVal.length ? 'avalider' : x.entrees.some(p => p.validee && !p.sentAt) ? 'aenvoyer' : 'envoyee';
+  return ligneSerie({ id: x.id, groupe: c.essai ? 'Essai' : c.groupe, txt: contenuSerie(c, nageResume(h)), ryt: rythmeSerie(c),
+    details: [origineSerie(c), nbNageurs(passe.reduce((k, p) => k + p.lanes.flat().length, 0)), quand, rpe ? `${rpe} RPE à noter` : ''], etat,
+    open: plus || x.modele ? 'ref:' + c.idSerie : live.length ? 'live:' + live[0].uid : 'hist:' + h.uid,
+    ref: !plus && !c.essai && !live.length && c.idSerie ? c.idSerie : '' });
+}
+// Ligne d'une série ouverte au bassin qui n'a pas encore été nagée aujourd'hui
+function ligneLive(s) {
+  const c = s.cfg, fois = started(s) && s.passage ? s.passage : c.idSerie ? passagesFaits(c.idSerie) + 1 : 1;
+  const n = LIVE.filter(x => x === s || (c.idSerie && x.cfg.idSerie === c.idSerie)).reduce((k, x) => k + x.lanes.flat().length, 0);
+  return ligneSerie({ id: c.idSerie || 'u:' + s.uid, groupe: c.essai ? 'Essai' : c.groupe, txt: contenuSerie(c, nageResume(s)), ryt: rythmeSerie(c),
+    details: [origineSerie(c), nbNageurs(n), fois > 1 ? ordinal(fois) + ' fois' : ''], etat: started(s) ? 'cours' : 'prete', open: 'live:' + s.uid });
+}
+// Ligne d'une série du Sheet pas encore ouverte
+const jourPlan = x => { const d = new Date(x.f.date_prevue); return isNaN(d) ? debutJour() : debutJour(d.getTime()); };
+function lignePrevue(x) {
+  return ligneSerie({ id: x.id, groupe: x.f.groupe, txt: `${x.f.nb_rep} × ${x.f.distance} ${nagesSerie(x.rows)}`.trim(), ryt: `départ ${fmtCycle(+x.f.cycle_s)}`,
+    details: [String(x.id).replace(/^.*?-\d{8}-/, ''), nbNageurs(x.rows.length), jourPlan(x) !== debutJour() ? fmtJour(x.f.date_prevue) : ''], etat: 'prevue', open: 'plan:' + x.id });
+}
+// Ce que montrent l'accueil et « + Série » : la séance du jour dans l'ordre (nagées, au bassin, prévues), les jours précédents
+// (le plus récent d'abord, dans l'ordre de la séance), les séries du Sheet des autres jours (à venir, puis passées jamais nagées).
+function seriesAccueil() {
+  const t0 = debutJour(), toutes = seriesNagees(), liveIds = new Set(LIVE.map(s => s.cfg.idSerie).filter(Boolean));
+  const premier = x => Math.min(...x.entrees.filter(p => p.endedAt >= t0).map(p => p.endedAt));
+  const ceSoir = toutes.filter(x => !x.modele && x.entrees.some(p => p.endedAt >= t0)).sort((a, b) => premier(a) - premier(b));
+  const idsSoir = new Set(ceSoir.map(x => x.id));
+  const live = LIVE.filter((s, i) => !(s.cfg.idSerie && (idsSoir.has(s.cfg.idSerie) || LIVE.findIndex(y => y.cfg.idSerie === s.cfg.idSerie) < i)))
+    .sort((a, b) => started(b) - started(a));
+  const avant = toutes.filter(x => !idsSoir.has(x.id) && !liveIds.has(x.id))
+    .sort((a, b) => debutJour(b.dernier.endedAt) - debutJour(a.dernier.endedAt) || a.dernier.endedAt - b.dernier.endedAt);
+  const nagees = new Set(toutes.map(x => x.id)), sp = seriesPretes();
+  const prevues = sp.filter(x => jourPlan(x) === t0 && !liveIds.has(x.id) && !nagees.has(x.id));
+  const autres = [...sp.filter(x => jourPlan(x) > t0).sort((a, b) => jourPlan(a) - jourPlan(b)),
+    ...sp.filter(x => jourPlan(x) < t0 && !liveIds.has(x.id) && !nagees.has(x.id)).sort((a, b) => jourPlan(b) - jourPlan(a))];
+  return { ceSoir, live, prevues, avant, autres };
+}
+function joursHtml(liste, plus) {
+  const parJour = [];
+  liste.forEach(x => { const j = fmtJour(x.dernier.endedAt), g = parJour.find(y => y.j === j); if (g) g.l.push(x); else parJour.push({ j, l: [x] }); });
+  return parJour.map(g => `<div class="jour-t">${esc(g.j)}</div><div class="lignes">${g.l.map(x => ligneNagee(x, plus)).join('')}</div>`).join('');
+}
+// Toucher une ligne de l'accueil
+function ouvrirLigne(code) {
+  const i = code.indexOf(':'), k = code.slice(0, i), v = code.slice(i + 1);
+  if (k === 'hist') { const h = HIST.find(x => String(x.uid) === v); if (h) { S = h; view = 'recap'; render(); } }
+  else if (k === 'live') { const s = LIVE.find(x => String(x.uid) === v); if (s) { S = s; rt().open = true; view = 'chrono'; if (LIVE.some(started)) keepAwake(); render(); } }
+  else if (k === 'plan') { if (startPlanned(v)) { view = 'chrono'; render(); } }
+  else if (k === 'ref') refaireIci(v);
+}
+function refaireIci(id) {
+  const r = refaire(id); if (!r) return;
+  view = 'chrono'; render(); toast(r.deja ? `${nomSerie(r.s)} est déjà au bassin` : `${idCourt(r.s)} rouverte au bassin · appui long sur une tuile pour corriger un nageur`, 3500);
+}
+// Depuis le récap : les autres passages et groupes de la même série (l'accueil n'en montre qu'une ligne)
+function autresPassages(s) {
+  const l = s.done && s.cfg.idSerie ? HIST.filter(h => h !== s && h.cfg.idSerie === s.cfg.idSerie).sort((a, b) => a.endedAt - b.endedAt) : [];
+  return l.length ? `<div class="actions"><span class="note">Autres passages :</span>${l.map(h => `<button class="btn autre-passage" data-uid="${esc(h.uid)}">${ordinal(h.passage || 1)} fois${h.groupeNo ? ' · gr.' + h.groupeNo : ''} · ${fmtDate(h.endedAt)}</button>`).join('')}</div>` : '';
 }
 function nageResume(h) { const n = [...new Set(Object.values(h.cfg.nages || {}).filter(Boolean))]; return n.length > 1 ? 'spé' : (n[0] || h.cfg.nage || ''); }
 // Rouvre la série au bassin, prête à partir, avec les nageurs du dernier passage : on corrige ensuite (absent, remplacer, ajouter).
@@ -1538,51 +1652,38 @@ function renderSetup() {
   c.view = vue();
   const cbDefault = c.countReps ? c.countReps.join(';') : [...new Set([1, Math.ceil(c.nbRep / 2), c.nbRep])].join(';');
   const VIEWS = [['cote-haut', 'Côté du bassin · ligne 1 en haut'], ['cote-bas', 'Côté du bassin · ligne 1 en bas'], ['bout-gauche', 'Bout du bassin · ligne 1 à gauche'], ['bout-droite', 'Bout du bassin · ligne 1 à droite']];
-  const secret = getLS(KEY_SECRET), sp = seriesPretes(), pend = aEnvoyer(), aval = aValider();
+  const secret = getLS(KEY_SECRET), pend = aEnvoyer(), aval = aValider();
+  // v41 : chaque série une seule fois. « Aujourd'hui » = la séance dans l'ordre ; le reste est replié.
+  const L = seriesAccueil(), limite = debutJour() - 7 * 86400000;
+  const recents = L.avant.filter(x => !x.modele && x.dernier.endedAt >= limite), anciens = L.avant.filter(x => !recents.includes(x));
+  const avalAvant = L.avant.filter(aValiderX).length;
+  const auj = [...L.ceSoir.map(x => ligneNagee(x)), ...L.live.map(ligneLive), ...L.prevues.map(lignePrevue)];
+  const a = secret && PLAN ? appel() : null;
   $('#app').innerHTML = `
   <div class="view"><div class="scroll"><div class="panel">
-    <h1>Chrono multi-nageurs</h1>
-    <div class="actions"><button class="btn big" id="compet" onclick="location.href='course.html'">🏁 Compétition</button></div>
-    ${LIVE.length ? `<div class="actions"><button class="btn go big" id="resume">Au bassin · ${LIVE.length} série${LIVE.length > 1 ? 's' : ''} ouverte${LIVE.length > 1 ? 's' : ''}${enCours ? ` · ${enCours} en cours` : ''}</button></div>
-      <p class="note">${LIVE.map(s => esc(nomSerie(s)) + (started(s) ? ' (en cours)' : ' (prête)')).join(' · ')}. Elles restent sur l'appareil tant que tu ne les as pas terminées ou retirées.</p>` : ''}
-    ${secret && PLAN ? (() => {
-      const a = appel(), nn = Object.keys(a.nages).length;
-      return `<div class="actions"><button class="btn big" id="appel">📋 Appel de la séance${a.absents.length ? ` · ${a.absents.length} absent${a.absents.length > 1 ? 's' : ''}` : ''}${nn ? ` · ${nn} nage${nn > 1 ? 's' : ''} changée${nn > 1 ? 's' : ''}` : ''}</button></div>
-      <p class="note">À faire en arrivant au bord du bassin : absents et spé du jour, notés une seule fois pour toutes les séries.</p>`;
-    })() : ''}
-    ${secret && PLAN && (PLAN.nageurs || []).length ? `<div class="actions"><button class="btn big" id="nouv">＋ Nouvelle série</button></div>
-      <p class="note">Une série pas prévue dans le Sheet : tu règles et tu choisis les nageurs ici, au bord du bassin.</p>` : ''}
-    <h2>Séries prêtes</h2>
-    ${secret ? `
-      ${(() => {
-        // Séries du jour et à venir d'abord ; les passées repliées
-        const jour = new Date(); jour.setHours(0, 0, 0, 0);
-        const quand = x => { const d = new Date(x.f.date_prevue); return isNaN(d) ? jour : d; };
-        const bouton = x => boutonPlan(x);
-        const tri = sp.slice().sort((a, b) => quand(a) - quand(b));
-        const venir = tri.filter(x => quand(x) >= jour), passees = tri.filter(x => quand(x) < jour).reverse();
-        return (venir.length ? `<div class="hist">${venir.map(bouton).join('')}</div>` : PLAN ? '<p class="note">Aucune série prévue aujourd\'hui ou plus tard.</p>' : '')
-          + (passees.length ? `<details class="essai"><summary>Séries passées (${passees.length})</summary><div class="hist">${passees.map(bouton).join('')}</div></details>` : '');
-      })()}
-      <p class="note">${chargement ? 'Chargement des séries…' : PLAN ? `Mis à jour le ${fmtDate(PLAN.loadedAt)} · ${(PLAN.nageurs || []).length} nageurs.` : 'Les séries se chargent dès qu\'il y a du réseau (la veille ou au vestiaire).'}
-        <button class="btn" id="load" style="min-height:40px;padding:6px 12px;margin-left:8px">Actualiser</button></p>`
-    : `<p class="note">Code secret du Sheet, à saisir une seule fois sur cet appareil.</p>
+    <div class="acc-top"><h1>Chrono multi-nageurs</h1><button class="btn" id="compet" onclick="location.href='course.html'">🏁 Compétition</button></div>
+    <div class="acc-actions">
+      ${LIVE.length ? `<button class="btn go big" id="resume">▶ Au bassin · ${LIVE.length} série${LIVE.length > 1 ? 's' : ''}</button>` : ''}
+      ${a ? `<button class="btn big" id="appel">📋 Appel${a.absents.length ? ` · ${a.absents.length} absent${a.absents.length > 1 ? 's' : ''}` : ''}</button>` : ''}
+      ${secret && PLAN && (PLAN.nageurs || []).length ? '<button class="btn big" id="nouv">＋ Nouvelle série</button>' : ''}
+    </div>
+    ${secret ? '' : `<p class="note">Code secret du Sheet, à saisir une seule fois sur cet appareil.</p>
       <div class="actions"><input id="f-secret" type="password" autocomplete="off" style="border:2px solid var(--line);border-radius:8px;padding:10px;min-height:48px;-webkit-user-select:text;user-select:text" aria-label="Code secret"><button class="btn go" id="save-secret">Enregistrer</button></div>`}
 
-    ${(() => {
-      const ref = seriesARefaire(); if (!ref.length) return '';
-      const vu = ref.slice(0, 8), plus = ref.slice(8);
-      return `<h2>Refaire une série déjà nagée</h2>
-      <p class="note">Elle rouvre au bassin avec les nageurs de la dernière fois, prête à partir. Avant le départ, appui long sur une tuile : remplacer ou absent ; « + Nageur » pour en ajouter un. Dans le Sheet, c'est un nouveau passage : rien n'est écrasé.</p>
-      <div class="hist">${vu.map(boutonRefaire).join('')}</div>
-      ${plus.length ? `<details class="essai"><summary>Plus anciennes (${plus.length})</summary><div class="hist">${plus.map(boutonRefaire).join('')}</div></details>` : ''}`;
-    })()}
-
-    ${aval.length ? `<h2>À valider avant l'export (${aval.length})</h2>
-      <p class="note">Rien n'est parti au Sheet. Ouvre une série pour corriger les temps, noter les CB et les RPE, puis valide-la depuis son récap, ou toutes d'un coup.</p>
-      <div class="hist">${aval.map(h => `<button class="hist-item a-valider" data-i="${HIST.indexOf(h)}"><b>${esc(h.cfg.groupe)} · ${esc(nomSerie(h))} · ${h.cfg.nbRep} × ${h.cfg.distance}</b><span>${fmtDate(h.endedAt)}${withS(h, rpeMissing) ? ` · ${withS(h, rpeMissing)} RPE à noter` : ''}</span></button>`).join('')}</div>
-      <div class="actions"><button class="btn go big" id="valid-all">✓ Tout valider et envoyer (${aval.length})</button></div>` : ''}
+    <div class="acc-h"><h2>Aujourd'hui</h2><span>${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+    <div class="lignes" id="auj">${auj.join('')}</div>
+    ${auj.length ? '' : '<p class="note">Rien pour l\'instant. « ＋ Nouvelle série », ou les séries du Sheet prévues aujourd\'hui apparaîtront ici.</p>'}
+    ${aval.length ? `<div class="actions"><button class="btn go big" id="valid-all">✓ Tout valider et envoyer (${aval.length})</button></div>
+      ${avalAvant ? `<p class="note">Dont ${avalAvant} série${avalAvant > 1 ? 's' : ''} d'un autre jour (dans « Jours précédents »).</p>` : ''}` : ''}
     ${pend.length ? `<div class="actions"><button class="btn big" id="send-all">Envoyer au Sheet (${pend.length} validée${pend.length > 1 ? 's' : ''} en attente)</button></div>` : ''}
+    ${secret ? `<p class="note">${chargement ? 'Chargement des séries…' : PLAN ? `Séries du Sheet mises à jour le ${fmtDate(PLAN.loadedAt)} · ${(PLAN.nageurs || []).length} nageurs.` : 'Les séries du Sheet se chargent dès qu\'il y a du réseau (la veille ou au vestiaire).'}
+      <button class="btn" id="load" style="min-height:40px;padding:6px 12px;margin-left:8px">Actualiser</button></p>` : ''}
+
+    ${L.avant.length ? `<details class="essai" id="jours"${avalAvant ? ' open' : ''}><summary>Jours précédents (${L.avant.length})${avalAvant ? ` · ${avalAvant} à valider` : ''}</summary>
+      ${joursHtml(recents)}
+      ${anciens.length ? `<details class="essai" id="plus-anciens"${anciens.some(aValiderX) ? ' open' : ''}><summary>Plus anciens (${anciens.length})</summary>${joursHtml(anciens)}</details>` : ''}
+    </details>` : ''}
+    ${L.autres.length ? `<details class="essai" id="sheet-autres"><summary>Séries du Sheet, autres jours (${L.autres.length})</summary><div class="lignes">${L.autres.map(lignePrevue).join('')}</div></details>` : ''}
 
     <details class="essai"><summary>Série d'essai (nageurs fictifs)</summary>
     <p class="note">Pour s'entraîner. Jamais envoyée au Sheet.</p>
@@ -1604,9 +1705,6 @@ function renderSetup() {
     <p class="note"><b>Repos individuel (v36)</b> : la série type 3 × (4 × 100), repos 20" après sa propre arrivée, 1' entre les blocs, 50 m chronométré, 16 nageurs fictifs sur 3 lignes ; les 4 derniers (2013) s'arrêtent après le bloc 1.</p>
     <div class="actions"><button class="btn" id="start-repos">Préparer l'essai en repos individuel</button></div>
     </details>
-    <h2>Historique</h2>
-    ${HIST.length ? `<div class="hist">${HIST.map((h, i) => `<button class="hist-item" data-i="${i}"><b>${h.cfg.essai ? 'Essai' : esc(h.cfg.groupe) + ' · ' + esc(nomSerie(h))} · ${h.cfg.nbRep} × ${h.cfg.distance} · départ ${fmtCycle(h.cfg.cycle)} · ${h.lanes.flat().length} nageurs</b><span>${fmtDate(h.endedAt)} · ${etatExport(h)}</span></button>`).join('')}</div>`
-      : `<p class="note">Les séries terminées arrivent ici. Tu peux y corriger temps, CB et RPE tant que tu ne les as pas validées.</p>`}
 
     <details class="essai"><summary>Réglages</summary>
       <div class="field" style="max-width:420px"><label for="f-view">Vue depuis ta place</label><select id="f-view">${VIEWS.map(([v, t]) => `<option value="${v}" ${v === c.view ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -1620,8 +1718,7 @@ function renderSetup() {
   $('#f-son').onclick = () => { setLS(KEY_SON, sonActif() ? '0' : '1'); bip(1000, 0.07); render(); };
   if ($('#f-oubli')) armed($('#f-oubli'), 'Confirmer : saisir un nouveau code', () => { setLS(KEY_SECRET, ''); render(); });
   if ($('#resume')) $('#resume').onclick = () => { view = 'chrono'; if (enCours) keepAwake(); render(); };
-  $('#app').querySelectorAll('.hist-item[data-i]').forEach(b => b.onclick = () => { S = HIST[+b.dataset.i]; view = 'recap'; render(); });
-  $('#app').querySelectorAll('.plan-item').forEach(b => b.onclick = () => { if (startPlanned(b.dataset.id)) { view = 'chrono'; render(); } });
+  $('#app').querySelectorAll('.ligne [data-open]').forEach(b => b.onclick = () => ouvrirLigne(b.dataset.open));
   if ($('#save-secret')) $('#save-secret').onclick = () => {
     const v = $('#f-secret').value.trim(); if (!v) { toast('Saisis le code secret du Sheet'); return; }
     setLS(KEY_SECRET, v); render(); toast('Code secret enregistré sur cet appareil');
@@ -1629,10 +1726,7 @@ function renderSetup() {
   if ($('#load')) $('#load').onclick = () => autoChargement(true);
   if ($('#appel')) $('#appel').onclick = ouvrirAppel;
   if ($('#nouv')) $('#nouv').onclick = ouvrirNouvelle;
-  $('#app').querySelectorAll('.refaire-item').forEach(b => b.onclick = () => {
-    const r = refaire(b.dataset.ref); if (!r) return;
-    view = 'chrono'; render(); toast(r.deja ? `${nomSerie(r.s)} est déjà au bassin` : `${idCourt(r.s)} rouverte au bassin · appui long sur une tuile pour corriger un nageur`, 3500);
-  });
+  $('#app').querySelectorAll('.refaire-item').forEach(b => b.onclick = () => refaireIci(b.dataset.ref));
   // À l'ouverture de l'accueil, avec du réseau : mise à jour seule si le dernier chargement date de plus de 5 min
   if (secret && !chargement && navigator.onLine !== false && (!PLAN || Date.now() - PLAN.loadedAt > 5 * 60000)) autoChargement(false);
   if ($('#valid-all')) armed($('#valid-all'), `Confirmer : valider et envoyer ${aval.length} série${aval.length > 1 ? 's' : ''}`, async () => {
@@ -1675,14 +1769,6 @@ function cibleSplit(id) {
 }
 function fmtCycle(sec) { const m = Math.floor(sec / 60), s = Math.round(sec - m * 60); return `${m}:${String(s).padStart(2, '0')}`; }
 
-// Bouton d'une série prête (accueil et « + Série ») : où elle en est sur cet appareil
-function etatPlan(id) {
-  const l = LIVE.find(s => s.cfg.idSerie === id), n = HIST.filter(h => h.cfg.idSerie === id).length;
-  return l ? (started(l) ? ' · en cours' : ' · ouverte au bassin') : n ? ` · ✓ ${n} passage${n > 1 ? 's' : ''}` : '';
-}
-function boutonPlan(x) {
-  return `<button class="hist-item plan-item" data-id="${esc(x.id)}"><b>${esc(x.f.groupe)} · ${esc(String(x.id).replace(/^.*?-\d{8}-/, ''))} · ${x.f.nb_rep} × ${x.f.distance} ${esc(nagesSerie(x.rows))} · départ ${fmtCycle(+x.f.cycle_s)} · vagues ${x.f.vague_s}" · ${x.rows.length} nageurs</b><span>${fmtJour(x.f.date_prevue)}${etatPlan(x.id)}</span></button>`;
-}
 
 // ---------- Écran Bassin : toutes les séries ouvertes sur un seul écran ----------
 // Une bande par série dépliée (son bandeau + ses lignes d'eau). Une série prête et repliée est une carte en haut, avec son bouton Départ.
@@ -1775,33 +1861,37 @@ function headAction(a) {
   else if (a === 'recap') { view = 'recap'; render(); }
   else if (a === 'ajuster') openAjuster();
 }
-// « + Série » : ajouter au bassin une série prête du jour, sans quitter les séries en cours
+// « + Série » : ajouter au bassin une série, sans quitter les séries en cours.
+// v41 : les mêmes lignes qu'à l'accueil (prévues du jour, nagées ce soir, jours précédents repliés) ; toucher une ligne l'ajoute.
+// Celles déjà au bassin n'y sont pas ; une série déjà nagée repart pour un nouveau passage.
 function openPlus() {
   layerUid = null;
-  const jour = new Date(); jour.setHours(0, 0, 0, 0);
-  const quand = x => { const d = new Date(x.f.date_prevue); return isNaN(d) ? jour : d; };
-  const liste = seriesPretes().filter(x => quand(x) >= jour).sort((a, b) => quand(a) - quand(b));
+  const L = seriesAccueil();
+  const auj = [...L.ceSoir.filter(x => !x.dernier.cfg.essai && !auBassin(x).length).map(x => ligneNagee(x, true)), ...L.prevues.map(lignePrevue)];
+  const avant = L.avant.filter(x => !x.dernier.cfg.essai);
   $('#layer').innerHTML = `
   <div class="overlay" id="ov"><div class="sheet" style="width:min(760px,100%)" role="dialog" aria-label="Ajouter une série">
     <h2>Ajouter une série au bassin</h2>
     ${PLAN && (PLAN.nageurs || []).length ? '<div class="actions"><button class="btn go" id="p-nouv">＋ Nouvelle série</button></div>' : ''}
-    ${liste.length ? `<div class="hist">${liste.map(boutonPlan).join('')}</div>` : '<p class="note">Aucune série prête aujourd\'hui ou plus tard. Actualise la liste depuis l\'accueil.</p>'}
-    <p class="note">La série s'ajoute en haut de l'écran, prête à partir. Une série déjà terminée repart pour un nouveau passage, sans rien écraser.</p>
-    ${(() => { const ref = seriesARefaire().filter(x => !liste.some(y => y.id === x.id)); return ref.length ? `<details class="essai"><summary>Refaire une série déjà nagée (${ref.length})</summary><div class="hist">${ref.map(boutonRefaire).join('')}</div></details>` : ''; })()}
+    ${auj.length ? `<div class="lignes" id="plus-auj">${auj.join('')}</div>` : '<p class="note">Rien d\'autre aujourd\'hui. Actualise les séries depuis l\'accueil, ou crée une nouvelle série.</p>'}
+    <p class="note">Touche une série : elle s'ajoute en haut de l'écran, prête à partir. Une série déjà nagée repart pour un nouveau passage, sans rien écraser.</p>
+    ${avant.length ? `<details class="essai" id="plus-jours"><summary>Jours précédents (${avant.length})</summary>${joursHtml(avant, true)}</details>` : ''}
+    ${L.autres.length ? `<details class="essai" id="plus-sheet"><summary>Séries du Sheet, autres jours (${L.autres.length})</summary><div class="lignes">${L.autres.map(lignePrevue).join('')}</div></details>` : ''}
     <button class="btn big" id="p-close">Fermer</button>
   </div></div>`;
   $('#ov').addEventListener('pointerdown', e => { if (e.target.id === 'ov') closeLayer(); });
   $('#p-close').onclick = closeLayer;
-  $('#layer').querySelectorAll('.plan-item').forEach(b => b.onclick = () => {
-    const deja = LIVE.some(s => s.cfg.idSerie === b.dataset.id), s = startPlanned(b.dataset.id); if (!s) return;
-    if (!deja && LIVE.length > 1) rt(s).open = false; // elle attend en carte, sans prendre de place aux séries en cours
-    renderChrono(); openPlus(); toast(deja ? `${nomSerie(s)} est déjà au bassin` : `${nomSerie(s)} ajoutée`);
+  $('#layer').querySelectorAll('.ligne [data-open]').forEach(b => b.onclick = () => {
+    const code = b.dataset.open, i = code.indexOf(':'), k = code.slice(0, i), v = code.slice(i + 1);
+    let s = null, deja = false;
+    if (k === 'plan') {
+      deja = LIVE.some(x => x.cfg.idSerie === v); s = startPlanned(v);
+      if (s && !deja && LIVE.length > 1) rt(s).open = false; // elle attend en carte, sans prendre de place aux séries en cours
+    } else if (k === 'ref') { const r = refaire(v); if (r) { s = r.s; deja = r.deja; } }
+    if (!s) return;
+    renderChrono(); openPlus(); toast(deja ? `${nomSerie(s)} est déjà au bassin` : `${idCourt(s)} ajoutée · prête à partir`);
   });
   if ($('#p-nouv')) $('#p-nouv').onclick = () => { closeLayer(); ouvrirNouvelle(); };
-  $('#layer').querySelectorAll('.refaire-item').forEach(b => b.onclick = () => {
-    const r = refaire(b.dataset.ref); if (!r) return;
-    renderChrono(); openPlus(); toast(r.deja ? `${nomSerie(r.s)} est déjà au bassin` : `${idCourt(r.s)} ajoutée · prête à partir`);
-  });
 }
 
 // ---------- Réglages au bord du bassin ----------
@@ -2423,6 +2513,7 @@ function renderRecap() {
     <div class="bar"><h1>${S.done ? 'Série terminée' : 'Récap en cours'} · ${esc(nomSerie(S))} · ${S.cfg.nbRep} × ${S.cfg.distance}</h1><div class="spacer"></div>
       ${S.done ? `${LIVE.length ? '<button class="btn go" id="bassin">Retour au bassin</button>' : ''}<button class="btn ${LIVE.length ? '' : 'go'}" id="home">Accueil</button>` : `<button class="btn go" id="back">Retour au bassin</button>`}</div>
     ${S.done ? `<p class="note">${fmtDate(S.endedAt)} · ${enRepos() ? `repos ${S.cfg.repos}" individuel` : `départ ${fmtCycle(S.cfg.cycle)}`} · vagues ${S.cfg.vague}". Rangée dans l'historique.</p>` : ''}
+    ${autresPassages(S)}
     ${enRepos() ? `<p class="note">Sous chaque temps : le 50, puis le repos réel pris avant la rép. (⏸ = retenu par le coach). « — » : rép. pas prévue pour lui (s'arrête après un bloc).</p>` : ''}
     ${(S.absents || []).length ? `<p class="note">Absents (non envoyés au Sheet) : ${S.absents.map(id => esc(S.names[id])).join(', ')}</p>` : ''}
     <p class="note">Touche une case pour corriger un temps. « manqué » : case vide, aucun temps inventé.</p>
@@ -2438,6 +2529,7 @@ function renderRecap() {
     <div class="actions">${S.done ? `<button class="btn danger" id="del">Supprimer de l'historique</button>` : `<button class="btn danger" id="end2">Terminer la série</button>`}</div>
   </div></div></div>`;
   $('#app').querySelectorAll('td.cell[data-r]').forEach(td => td.onclick = () => openFix(td.dataset.id, +td.dataset.r));
+  $('#app').querySelectorAll('.autre-passage').forEach(b => b.onclick = () => { const h = HIST.find(x => String(x.uid) === b.dataset.uid); if (h) { S = h; render(); } });
   $('#app').querySelectorAll('td.rpe-cell').forEach(td => td.onclick = () => openRpe(td.dataset.rpe, false));
   if ($('#send-one')) $('#send-one').onclick = async () => {
     const b = $('#send-one'); b.disabled = true; b.textContent = 'Envoi…';
